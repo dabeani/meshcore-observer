@@ -53,6 +53,12 @@ jobs:
             ~/.platformio/platforms
           key: firmware-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}
       - uses: ./.github/actions/setup-build-environment
+      # scripts/generate_cert_bundle.py tries its download only once, and all boards ask at the
+      # same time. It uses this file when it gets no answer.
+      - name: Fetch the trusted certificates
+        run: >
+          curl -fsSL --retry 8 --retry-all-errors --retry-max-time 300 -o ssl_certs/cacert.pem
+          https://raw.githubusercontent.com/adafruit/certificates/main/data/roots-full.pem
       - name: Build
         env:
           ENV: ${{ matrix.env }}
