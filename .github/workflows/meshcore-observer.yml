@@ -1,0 +1,104 @@
+name: Firmware
+
+# LOCAL ADDITION, not in upstream. Tests and builds the boards listed below.
+#   every push to meshcore-observer  ->  release "latest-build", replaced each time
+#   a tag such as v1.19.0-1          ->  a release of its own, which stays
+#   pull requests, "Run workflow"    ->  files under the run, no release
+#
+# Uses plain `pio run` and not build.sh on purpose: build.sh sets upstream's update
+# address, and `ota update` would then replace this firmware with upstream's.
+
+on:
+  push:
+    branches: [meshcore-observer]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**', 'homeassistant/**', '.gitignore']
+  pull_request:
+    branches: [meshcore-observer]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-build-environment
+      - run: pio test -e native
+
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env:                          # add a board here
+          - Wio_LR2021_DevKit_repeater
+          - Wio_LR2021_DevKit_repeater_observer_mqtt
+          - Heltec_v3_repeater_observer_mqtt
+          - heltec_v4_repeater_observer_mqtt
+          - Xiao_S3_WIO_repeater_observer_mqtt
+          - RAK_4631_repeater_ethernet_observer_mqtt
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: firmware-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}
+      - uses: ./.github/actions/setup-build-environment
+      - name: Build
+        env:
+          ENV: ${{ matrix.env }}
+        run: |
+          base=$(sed -nE 's/.*define FIRMWARE_VERSION +"([^"]+)".*/\1/p' examples/simple_repeater/MyMesh.h)
+          version="$base-observer-$(git rev-parse --short HEAD)"
+          export PLATFORMIO_BUILD_FLAGS="-DFIRMWARE_VERSION='\"$version\"' -DFIRMWARE_BUILD_DATE='\"$(date '+%-d %b %Y')\"'"
+          pio run -e "$ENV"
+          case "$ENV" in RAK_*) ;; *) pio run -e "$ENV" -t mergebin ;; esac
+          mkdir out
+          for f in firmware.bin firmware-merged.bin firmware.uf2 firmware.zip; do
+            if [ -f ".pio/build/$ENV/$f" ]; then cp ".pio/build/$ENV/$f" "out/$ENV-$f"; fi
+          done
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.env }}
+          path: out
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > notes.md <<EOF
+          Built from $GITHUB_SHA.
+
+          - \`...-firmware.bin\`: update through the web portal; settings stay
+          - \`...-firmware-merged.bin\`: first installation by USB at address 0x0
+          - \`...-firmware.zip\` / \`.uf2\`: RAK4631
+          EOF
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            gh release create "$GITHUB_REF_NAME" out/* --title "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release delete latest-build --cleanup-tag --yes || true
+            gh release create latest-build out/* --prerelease --target "$GITHUB_SHA" --title "Latest build" --notes-file notes.md
+          fi
