@@ -7,9 +7,8 @@ import time
 
 HOME = (39.7392, -104.9903)   # the mock node's position
 _rnd = random.Random(7)
-_PLACES = ["Nordkette", "Patscherkofel", "Hafelekar", "Seegrube", "Glungezer", "Axamer Lizum", "Kellerjoch", "Birgitz",
-           "Rangger Koepfl", "Hungerburg", "Tulfes", "Zirl West", "Seefeld", "Stubai Süd", "Wank", "Telfs", "Schwaz",
-           "Mutters", "Igls", "Karwendel"]
+_PLACES = ["Demo North", "Demo Ridge", "Sample Hill", "Test Tower", "Example Peak", "Demo Harbour", "Sample Lake", "Test Valley", "Example Mast", "Demo Mill", "Sample Bridge",
+           "Test Summit", "Example Farm", "Demo East", "Sample Forest", "Test Quarry", "Example Dam", "Demo West", "Sample Point", "Test Meadow"]   # invented, also used for the screenshots
 
 
 def _node(i):
@@ -307,11 +306,11 @@ class Home:
         if method == "POST":
             ok = arg("set") == "identify" or self.put(arg("set"), arg("value"))
             return (200, {"ok": True}) if ok else (400, {"error": "value"})
-        if arg("part") in ("live", "nodes", "history"):
+        if arg("part") in ("live", "nodes", "history", "flows"):
             return 200, reply(query)
         if arg("part") not in ("", "state"):
             return 404, {"error": "part"}
-        return 200, {"age_ms": 1200, "settings": dict(self.set_, has_led=True), "api": 1, "id": "ee0142aabbccddee", "name": "Mock Repeater",
+        return 200, {"age_ms": 1200, "lat": HOME[0], "lon": HOME[1], "settings": dict(self.set_, has_led=True), "api": 2, "id": "ee0142aabbccddee", "name": "Mock Repeater",
                      "fw": "v1.19.0-mock", "board": "Wio-LR2021 Dev Kit", "reset": "Power on", "freq": 869.618, "bw": 62.5, "sf": 7, "cr": 5,
                      "extra_sf": [8, 9], "tx_power": 22, "repeat": 1, "cad": 1, "errors": 2, "direct_dups": 31, "flood_dups": 940, "neighbours": 6,
                      "cpu_temp": 47.5, "checks": [[7, 200, 30, 1, 2], [8, 90, 3, 0, 0]],

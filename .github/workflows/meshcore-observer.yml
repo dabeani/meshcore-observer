@@ -28,7 +28,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-build-environment
       - run: pio test -e native
 
@@ -45,8 +45,8 @@ jobs:
           - Xiao_S3_WIO_repeater_observer_mqtt
           - RAK_4631_repeater_ethernet_observer_mqtt
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.platformio/packages
@@ -67,7 +67,7 @@ jobs:
             if [ -f ".pio/build/$ENV/$f" ]; then cp ".pio/build/$ENV/$f" "out/$ENV-$f"; fi
           done
           ls -l out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.env }}
           path: out
@@ -80,7 +80,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true

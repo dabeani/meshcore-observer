@@ -119,10 +119,20 @@ async def test_adding_by_hand(hass, mock_server, key):
     await hass.async_block_till_done()
     # changing an option reloads: without the neighbours' sensors, without the map
     o = await hass.config_entries.options.async_init(r["result"].entry_id)
-    await hass.config_entries.options.async_configure(o["flow_id"], {"neighbours": False, "map": False})
+    await hass.config_entries.options.async_configure(o["flow_id"], {"neighbours": False, "map": False, "activity": True})
     await hass.async_block_till_done()
     assert not hass.states.async_entity_ids("geo_location")
     assert r["result"].state is ConfigEntryState.LOADED
+
+    def ids():
+        return {e.unique_id for e in er.async_entries_for_config_entry(er.async_get(hass), r["result"].entry_id)}
+    assert f"{NODE}_sf_last_7" in ids() and f"{NODE}_node_latest" in ids()
+    assert not [i for i in ids() if "neighbour_snr" in i] and f"{NODE}_neighbours" in ids()
+    # off again: they also disappear from the registry
+    o = await hass.config_entries.options.async_init(r["result"].entry_id)
+    await hass.config_entries.options.async_configure(o["flow_id"], {"neighbours": True, "map": False, "activity": False})
+    await hass.async_block_till_done()
+    assert not [i for i in ids() if "sf_last" in i or "node_latest" in i]
 
 
 def found(host, node=NODE):
@@ -153,3 +163,43 @@ async def test_unload(hass, entry):
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_nothing_fills_the_activity_list(hass, entry):
+    """Sensors without unit and state class appear there with every change."""
+    from datetime import UTC, datetime
+    before = {s.entity_id: s for s in hass.states.async_all("sensor")}
+    for _ in range(2):
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+    noisy = [i for i, s in before.items() if hass.states.get(i).state != s.state and "unit_of_measurement" not in s.attributes and "state_class" not in s.attributes]
+    assert not noisy, datetime.now(UTC)
+
+
+async def test_panel(hass, entry, hass_ws_client, hass_client, mock_server):
+    panel = hass.data["frontend_panels"]["meshcore-observer"].to_response()
+    assert panel["title"] == "MeshCore" and panel["config"]["_panel_custom"]["module_url"].startswith("/meshcore_observer_files/panel.js?v=")
+    web = await hass_client()
+    for name in ("panel.js", "view.html", "host.js", "statistics.js", "lang/de.json"):
+        assert (await web.get(f"/meshcore_observer_files/{name}")).status == 200, name
+    ws = await hass_ws_client(hass)
+
+    async def ask(**msg):
+        await ws.send_json_auto_id(msg)
+        return await ws.receive_json()
+    nodes = (await ask(type="meshcore_observer/nodes"))["result"]
+    assert nodes[0]["online"] and nodes[0]["state"]["name"] == "Mock Repeater" and "key" not in json.dumps(list(nodes[0]))
+    eid_ = entry.entry_id
+    for part, field in (("live", "events"), ("nodes", "nodes"), ("history", "slots"), ("flows", "flows")):
+        assert field in (await ask(type="meshcore_observer/get", entry_id=eid_, part=part))["result"]
+    assert (await ask(type="meshcore_observer/get", entry_id=eid_, part="setup"))["error"]["code"] == "invalid_format"
+    assert (await ask(type="meshcore_observer/set", entry_id=eid_, name="display.brightness", value="40"))["success"]
+    assert hass.states.get(eid(hass, "number", "display_brightness")).state == "40.0"
+    assert (await ask(type="meshcore_observer/set", entry_id=eid_, name="led", value="disco"))["error"]["code"] == "unavailable"
+    assert (await ask(type="meshcore_observer/set", entry_id=eid_, name="tx_power", value="1"))["error"]["code"] == "invalid_format"
+
+
+async def test_panel_needs_admin_to_change(hass, entry, hass_ws_client, hass_read_only_access_token):
+    ws = await hass_ws_client(hass, hass_read_only_access_token)
+    await ws.send_json_auto_id({"type": "meshcore_observer/set", "entry_id": entry.entry_id, "name": "led", "value": "off"})
+    assert (await ws.receive_json())["error"]["code"] == "unauthorized"

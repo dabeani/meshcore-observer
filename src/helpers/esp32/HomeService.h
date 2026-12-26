@@ -25,6 +25,7 @@ struct Status {
   uint16_t neighbours;
   struct Cad { uint8_t sf, raise; uint32_t scans, busy, cut; } checks[8];
   int n_checks;
+  double lat, lon;                           // 0,0 = not set
   float cpu_temp;                            // NAN = unknown
 };
 

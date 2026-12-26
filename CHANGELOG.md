@@ -11,6 +11,7 @@ upstream MeshCore `dev` branch, which generally pulls in a new MeshCore software
 ### December 2026
 
 - **Fix** — With extra spreading factors set, a repeater repeats each packet only on the SF it arrived on and answers on the SF of the request; before, everything went out on the main SF, which carried traffic from one SF to another  <sub>2026-12-25</sub>
+- **New** — Page in the sidebar of Home Assistant with the same Statistics views as the web portal (integration 1.1.0); `/api/home` now also has `part=flows` and the position of the node  <sub>2026-12-26</sub>
 - **New** — Up to 8 browsers can be signed in to the web portal at once; a new login no longer ends the others  <sub>2026-12-25</sub>
 - **New** — With extra spreading factors set, a repeater sends its own adverts on every one of them, not only on the main SF  <sub>2026-12-25</sub>
 - **New** — Statistics tab in the web portal (Wio-LR2021 Dev Kit, `WITH_STATISTICS`): an overview in plain sentences, live packets, node map with radar fallback, packet replay, network graph, usefulness of the repeater, airtime, traffic, radio, nodes and device health, counted per spreading factor and saved hourly  <sub>2026-12-25</sub>

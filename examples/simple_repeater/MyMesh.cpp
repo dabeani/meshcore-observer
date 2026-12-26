@@ -1929,6 +1929,7 @@ void MyMesh::homeSnapshot() {
     if (c.scans) s.checks[s.n_checks++] = {sf, c.raise, c.scans, c.busy, c.cut};
   }
 #endif
+  s.lat = _prefs.node_lat; s.lon = _prefs.node_lon;
   s.cpu_temp = board.getMCUTemperature();
   char stats[1024];
   stats[0] = 0;

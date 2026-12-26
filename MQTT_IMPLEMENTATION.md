@@ -511,7 +511,7 @@ Tap the panel or press USER to wake or blank the screen.
 ### Home Assistant without MQTT, LED and screen
 
 Builds with `WITH_HOME_ASSISTANT` (Wio-LR2021 Dev Kit observer) serve their statistics directly to Home
-Assistant: `GET /api/home?part=state|live|nodes|history` and `POST /api/home?set=NAME&value=V`, with the
+Assistant: `GET /api/home?part=state|live|nodes|history|flows` and `POST /api/home?set=NAME&value=V`, with the
 header `Authorization: Bearer KEY`. The key comes from `set ha.key new` or the portal's *Smart home* view.
 It opens only this route: reading, the LED and the screen. While there is a key, the node announces itself
 over mDNS as `_meshcore-http._tcp`. The route belongs to the web portal, so `webconfig.autostart` should be on.

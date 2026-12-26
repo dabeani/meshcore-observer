@@ -28,7 +28,7 @@ static const uint32_t SNAPSHOT_MS = 10000;
 static const uint32_t SAVE_DELAY_MS = 3000;          // a slider sends many values
 static const uint32_t ACTIVE_MS = 180000;            // build snapshots this long after a request
 static const size_t STATE_SIZE = 3072;
-static const int API_VERSION = 1;
+static const int API_VERSION = 2;                    // 2: part=flows, lat, lon
 
 static FILESYSTEM* s_fs = NULL;
 static SemaphoreHandle_t s_mux = NULL;               // guards everything the web task reads or writes
@@ -199,6 +199,7 @@ void snapshot(const Status& s, const char* stats_json) {
   for (int i = 0; s.extra_sf && i < 4 && s.extra_sf[i]; i++) w.put(i ? "," : "", s.extra_sf[i]);
   w.put("],\"tx_power\":", (int)s.tx_power, ",\"repeat\":", (int)s.repeat, ",\"cad\":", (int)s.cad, ",\"errors\":", s.errors,
         ",\"direct_dups\":", s.direct_dups, ",\"flood_dups\":", s.flood_dups, ",\"neighbours\":", s.neighbours);
+  if (s.lat != 0 || s.lon != 0) w.put(",\"lat\":", Fix{(int64_t)(s.lat * 1000000), 1000000, 6}, ",\"lon\":", Fix{(int64_t)(s.lon * 1000000), 1000000, 6});
   if (!isnan(s.cpu_temp)) w.put(",\"cpu_temp\":", Fix{(int64_t)lroundf(s.cpu_temp * 10), 10, 1});
   w.put(",\"checks\":[");                            // [sf,scans,busy,cut off,raise]
   for (int i = 0; i < s.n_checks; i++) {
@@ -253,7 +254,7 @@ void loop(bool sending, uint32_t received) {
 }
 
 // ---- web task ----
-// GET  /api/home?part=state|live|nodes|history(&since=)   POST /api/home?set=NAME&value=V
+// GET  /api/home?part=state|live|nodes|history|flows(&since=)   POST /api/home?set=NAME&value=V
 // with the header "Authorization: Bearer KEY". Independent of the portal's logins.
 
 static bool allowed(AsyncWebServerRequest* req) {
@@ -278,7 +279,7 @@ static String param(AsyncWebServerRequest* req, const char* name) {
 static void handleGet(AsyncWebServerRequest* req) {
   if (!allowed(req)) return;
   const String part = param(req, "part");
-  if (part == "live" || part == "nodes" || part == "history") {
+  if (part == "live" || part == "nodes" || part == "history" || part == "flows") {
     if (!StatisticsService::available()) { req->send(503, "application/json", "{\"error\":\"statistics not available\"}"); return; }
     auto reply = std::make_shared<StatisticsService::Reply>(part.c_str(), strtoul(param(req, "since").c_str(), NULL, 10));
     if (!reply->ok()) { req->send(503, "application/json", "{\"error\":\"no memory\"}"); return; }

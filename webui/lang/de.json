@@ -799,6 +799,7 @@
  "Flashes": "Blinken",
  "Screen": "Bildschirm",
  "Brightness": "Helligkeit",
+ "Settings": "Einstellungen",
  "Smart home": "Smart Home",
  "This web portal does not start by itself after a restart, and Home Assistant needs it. Switch on its automatic start in the settings.": "Dieses Webportal startet nach einem Neustart nicht von selbst, und Home Assistant braucht es. Schalte den automatischen Start in den Einstellungen ein."
 }

@@ -799,6 +799,7 @@
  "Flashes": "Bliknutia",
  "Screen": "Obrazovka",
  "Brightness": "Jas",
+ "Settings": "Nastavenia",
  "Smart home": "Inteligentná domácnosť",
  "This web portal does not start by itself after a restart, and Home Assistant needs it. Switch on its automatic start in the settings.": "Tento webový portál sa po reštarte nespustí sám a Home Assistant ho potrebuje. Zapni jeho automatické spustenie v nastaveniach."
 }

@@ -5,6 +5,9 @@
    existing /api/stats. The Improve and Smart home views change
    settings through /api/cli.
    Uses the page's own helpers: $, esc, api, post, mkReqId, toast, loadConfigSoft, st. Everything else is in here.
+   The Home Assistant integration shows this same file in its sidebar page and answers
+   those requests itself (homeassistant/custom_components/meshcore_observer/frontend).
+   Its /api/status then has host:"ha" and views:[...], the views it has data for.
    The only outside resource is map images; no third-party script runs in this page. */
 (function(){
 "use strict";
@@ -312,7 +315,7 @@ var LAYOUT={
     +'<div class="sx-tiles" id="sx-stiles"></div><div class="sx-grid"><div class="sx-c w"><h4>'+T("Your channel")+'</h4><div class="sub">'+T("From the noise up to the strongest signal, over the last minute")+'</div><canvas id="sx-own" style="width:100%;display:block"></canvas><div class="sx-leg"><span><i style="background:#338ced"></i>'+T("no packet")+'</span><span><i style="background:#0aac23"></i>'+T("receiving a packet")+'</span><span><i style="background:#e76624"></i>'+T("sending")+'</span></div></div>'
     +card("swords",T("What can be seen"),T("In the last minute"))+card("stab",T("How often each frequency was in use"),T("Share of the last minute"))+"</div>"},
   health:function(){return'<div class="sx-tiles" id="sx-ht"></div><div class="sx-grid">'+card("batt",T("Battery voltage"),T("Last 24 hours"))+card("heap",T("Free memory"),T("Last 24 hours"))+card("mqtt",T("MQTT servers"),"","w")+"</div>"},
-  smart:function(){return'<div class="sx-grid">'+card("ha","Home Assistant",T("Directly over your home network, without MQTT and without a cloud"),"w")+card("led",T("Blue LED"),T("It is either on or off; short flashes look dimmer"))+card("scr",T("Display"),T("The small screen on the device"))+"</div>"}
+  smart:function(){return'<div class="sx-grid">'+(HOST?"":card("ha","Home Assistant",T("Directly over your home network, without MQTT and without a cloud"),"w"))+card("led",T("Blue LED"),T("It is either on or off; short flashes look dimmer"))+card("scr",T("Display"),T("The small screen on the device"))+"</div>"}
 };
 function lastHour(){return H?H.slots.filter(function(s){return s[0]>nowS()-3600}):[]}
 function duty(rows){if(!rows.length)return null;var ms=sum(rows.map(function(s){return s[4]}));return ms/10/Math.max(300,Math.min(3600,nowS()-rows[0][0]))}
@@ -1141,13 +1144,13 @@ function change(cmd,undo,at){
 
 /* ---------- smart home ----------
    Settings of src/helpers/HomeSettings.h, only on nodes that report smart_home. */
-var B={v:null,key:"",busy:"",err:"",ask:false},SMART=["ha.key","led","led.flash","display.mode","display.brightness"];
+var HOST="",B={v:null,key:"",busy:"",err:"",ask:false},SMART=["ha.key","led","led.flash","display.mode","display.brightness"];
 var CHOICES={led:[["off",K("Off")],["tx",K("When sending")],["rx",K("When receiving")],["activity",K("When sending or receiving")],["heartbeat",K("Every 5 seconds as a sign of life")],["problem",K("Only when WiFi or an MQTT server is down")]],
   "led.flash":[["normal",K("Normal")],["short",K("Short, looks dimmer")]],
   "display.mode":[["auto",K("Goes off after a while")],["on",K("Always on")],["off",K("Off until the button is pressed")]]};
 function smartLoad(){
-  var v={};B.err="";
-  SMART.reduce(function(p,k){return p.then(function(){return cli("get "+k)}).then(function(r){v[k]=String(r.reply||"").replace(/^> /,"")})},Promise.resolve())
+  var v={"ha.key":""};B.err="";
+  SMART.filter(function(k){return!HOST||k!=="ha.key"}).reduce(function(p,k){return p.then(function(){return cli("get "+k)}).then(function(r){v[k]=String(r.reply||"").replace(/^> /,"")})},Promise.resolve())
     .then(function(){B.v=v}).catch(function(e){B.err=e.message}).then(function(){if(on&&view==="smart")drawSmart()});
 }
 function smartSet(k,x){
@@ -1159,10 +1162,10 @@ function smartSet(k,x){
 }
 function drawSmart(){
   var v=B.v,dis=B.busy?" disabled":"";
-  if(!v){put("ha",empty(B.err?T("The settings could not be read:")+" "+esc(B.err):T("Reading the settings…")));return}
+  if(!v){put(HOST?"led":"ha",empty(B.err?T("The settings could not be read:")+" "+esc(B.err):T("Reading the settings…")));return}
   function choose(k,name){return'<div class="sx-ctl"><label style="flex:1">'+name+'</label><select class="sx-sel" data-set="'+k+'" aria-label="'+name+'"'+dis+">"+CHOICES[k].map(function(o){return'<option value="'+o[0]+'"'+(o[0]===v[k]?" selected":"")+">"+T(o[1])+"</option>"}).join("")+"</select></div>"}
   var active=v["ha.key"].indexOf("on")===0,used=/last used (\d+) s/.exec(v["ha.key"]);
-  put("ha",'<div class="sx-more" style="padding:0">'+(B.err?'<p class="care"><b>'+T("Not changed:")+"</b> "+esc(B.err)+"</p>":"")
+  if(!HOST)put("ha",'<div class="sx-more" style="padding:0">'+(B.err?'<p class="care"><b>'+T("Not changed:")+"</b> "+esc(B.err)+"</p>":"")
     +(B.key?"<p>"+T("This is the key. It is shown only now, so copy it before you leave this page:")+'</p><p><code style="font-size:18px;user-select:all">'+esc(B.key)+"</code></p>":"<p><b>"+(active?T("Access is on."):T("Access is off."))+"</b> "+(active?used?T("Home Assistant last asked {0}.",ago(nowS()-+used[1])):T("Home Assistant has not asked yet since the last restart."):T("Nobody can read or change anything this way."))+"</p>")
     +(active?"":"<p>"+T("With a key, Home Assistant can read the statistics of this repeater and set the light and the display. It cannot change the radio settings, and it never sees your admin password.")+"</p>")
     +(active&&(B.key||!used)?"<p>"+T("1. Copy the folder homeassistant/custom_components/meshcore_observer into the folder config/custom_components of Home Assistant and restart it.")+"</p><p>"+T("2. In Home Assistant, open Settings, Devices and services. The repeater shows up there as found. If not, choose Add integration, MeshCore Observer.")+"</p><p>"+T("3. Enter the key. Address of this repeater: {0}","<code>"+esc(location.host)+"</code>")+"</p>":"")
@@ -1305,9 +1308,10 @@ function frame(){
   raf=requestAnimationFrame(frame);
 }
 function go(v){
+  if(!VIEWS.some(function(x){return x[0]===v}))return;   // not offered by this host
   view=v;tables={};lastSeq=0;tip("");F=NOSF[v]?0:chosen;G.hot=G.sel=G.drag=null;G.pulses=[];
   root.querySelectorAll(".sx-nav button").forEach(function(b){b.classList.toggle("on",b.dataset.v===v)});
-  q("#sx-body").innerHTML=(INTRO[v]?'<p class="sx-intro">'+T(INTRO[v])+"</p>":"")+LAYOUT[v]();
+  q("#sx-body").innerHTML=(INTRO[v]&&!(HOST&&v==="smart")?'<p class="sx-intro">'+T(INTRO[v])+"</p>":"")+LAYOUT[v]();
   var nb=q(".sx-nav button.on"),nv=q(".sx-nav");nv.scrollLeft=nb.offsetLeft-nv.offsetLeft-nv.clientWidth/2+nb.offsetWidth/2;
   if(v==="map")mapEvents();
   if(v==="spectrum"){W.hold=0;W.rows=[];W.seq=0;W.p=null;W.err="";specEvents();clearTimeout(W.timer);W.timer=setTimeout(specPoll,30)}
@@ -1349,7 +1353,7 @@ function poll(){
     if(view==="replay"&&t>due.flows)return part("flows").then(function(f){R.list=f.flows;due.flows=t+5000;var x=R.f&&R.list.filter(function(y){return y[0]===R.f[0]})[0];if(x)pickFlow(x)});
     if(t>due.nodes)return part("nodes"+(q1=since(N,"n"))).then(function(n){if(q1){n.nodes=merge(N.nodes,n.nodes,function(x){return x.k});n.relays=merge(N.relays,n.relays,function(x){return x[0]});n.edges=merge(N.edges,n.edges,function(x){return x[0]+">"+x[1]})}N=n;byKey={};n.nodes.forEach(function(x){byKey[x.k]=x});buildCanon();due.nodes=t+20000});
     if(t>due.history)return part("history"+(q1=since(H,"h"))).then(function(h){if(q1){var at=function(x){return x[0]};h.slots=merge(H.slots,h.slots,at,288);h.hours=merge(H.hours,h.hours,at,168);h.week=merge(H.week,h.week,at,168)}H=h;due.history=t+60000});
-    if(!U&&!A.busy)return part("setup").then(function(u){U=u});
+    if(!U&&!A.busy&&!HOST)return part("setup").then(function(u){U=u});
     if(t>due.stats)return api("/api/stats",{timeout:6000}).then(function(s){if(s.state==="pending"){due.stats=t+1500;return}S=s;due.stats=t+10000});
   }).then(function(){draw()}).catch(function(e){due.all=0;if(e.message==="auth"){stop();return}setLive(false,T("no connection, retrying"))})
   .then(function(){busy=false;clearTimeout(timer);if(on)timer=setTimeout(poll,L&&(!N||!H||!S)?300:2000)});
@@ -1408,7 +1412,7 @@ function init(){
   // The page's own tab handler has already hidden the other tabs by now.
   function sync(){var b=$("#tabs button.on"),me=!!b&&b.dataset.t==="statistics";root.classList.toggle("hide",!me);document.body.classList.toggle("tab-stx",me);if(me)start();else stop()}
   var l;try{l=localStorage.getItem("sx-lang")}catch(e){}if(!LANGS.some(function(x){return x[0]===l}))l=browserLang();
-  setLang(l).catch(function(){}).then(function(){return api("/api/status")}).then(function(s){if(s.smart_home)VIEWS.push(["smart",K("Smart home")])}).catch(function(){}).then(function(){shell();$("#tabs").addEventListener("click",sync);sync()});
+  setLang(l).catch(function(){}).then(function(){return api("/api/status")}).then(function(s){HOST=s.host||"";if(s.smart_home)VIEWS.push(["smart",HOST?K("Settings"):K("Smart home")]);if(s.views)VIEWS=VIEWS.filter(function(x){return s.views.indexOf(x[0])>=0})}).catch(function(){}).then(function(){shell();$("#tabs").addEventListener("click",sync);sync()});
 }
 init();
 })();

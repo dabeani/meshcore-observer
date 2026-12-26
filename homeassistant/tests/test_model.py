@@ -73,3 +73,12 @@ def test_every_sensor_is_named_in_every_language():
             assert re.findall(r"\{\w+\}", e["name"]) == re.findall(r"\{\w+\}", other["entity"]["sensor"][name]["name"]), name
         names = [e["name"] for e in other["entity"]["sensor"].values()]
         assert len(set(names)) == len(names)
+
+
+def test_page_is_the_same_as_in_the_portal():
+    """After a change in webui/: python3 scripts/sync_home_assistant.py"""
+    from pathlib import Path
+    root = Path(__file__).parents[2]
+    copy = root / "homeassistant/custom_components/meshcore_observer/frontend"
+    for name in ("statistics.js", "lang/de.json", "lang/sk.json", "lang/hu.json"):
+        assert (root / "webui" / name).read_bytes() == (copy / name).read_bytes(), name
