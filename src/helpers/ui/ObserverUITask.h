@@ -23,6 +23,10 @@ class ObserverUITask : public BaseUITask {
 #endif
 
   void applyDisplayFlip();
+#ifdef WITH_HOME_ASSISTANT
+  uint8_t _screen_seen = 0xFF, _brightness_seen = 0;
+  void applyHomeSettings();
+#endif
   bool inBootScreen();
 
 protected:

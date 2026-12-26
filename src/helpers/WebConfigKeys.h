@@ -28,10 +28,13 @@ static const char* const WC_ALLOWED_SET_KEYS[] = {
   "mqtt.tx", "mqtt.rx", "mqtt.advert.verify", "mqtt.interval", "mqtt.neighbors", "mqtt.neighbors.interval",
   "mqtt.ntp", "mqtt.owner", "mqtt.email",
   "timezone", "timezone.offset", "snmp", "snmp.community",
+  "webconfig.autostart",
+  "extra.sf",   // MultiSF.h
 };
 static const char* const WC_ALLOWED_SLOT_KEYS[] = {
   "preset", "server", "port", "username", "password", "token", "topic", "audience",
   "filter", "iata", "neighbors",
+  "sf",         // MultiSF.h
 };
 
 // True when `key` is a well-formed per-slot key ("mqttN.<field>" with N in

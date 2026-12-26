@@ -122,6 +122,8 @@ canvas{width:100%;height:56px;display:block}
 .kv i{font-style:normal;color:var(--mut)}
 .kv b{font-weight:600;text-align:right;overflow:hidden;text-overflow:ellipsis}
 .hide{display:none!important}
+.prog{height:8px;border-radius:99px;background:var(--chip);overflow:hidden;margin:4px 0 10px}
+.prog>div{height:100%;width:0;background:var(--acc);transition:width .2s}
 .note{font-size:12.5px;color:var(--mut);background:var(--chip);border-radius:8px;padding:9px 11px;margin-bottom:13px}
 
 /* ---------------- CLI terminal ----------------
@@ -338,7 +340,7 @@ body.tab-cli{padding-bottom:0}
   <div class="tabs" id="tabs">
     <button data-t="radio" class="on">Radio</button>
     <button data-t="mqtt">MQTT</button>
-    <button data-t="wifi">WiFi</button>
+    <button data-t="wifi" id="tab-wifi">WiFi</button>
     <button data-t="stats">Stats</button>
     <button data-t="cli">CLI</button>
   </div>
@@ -474,7 +476,7 @@ body.tab-cli{padding-bottom:0}
   </div>
 
   <div id="t-wifi" class="hide">
-    <div class="card">
+    <div class="card" id="wifi-card">
       <h2>WiFi connection</h2>
       <div class="note">Changing WiFi restarts the connection &mdash; this page will drop and the node reappears on the new network. Find its new IP from your router or the serial console.</div>
       <div class="f"><label>Network name (SSID)</label>
@@ -488,6 +490,20 @@ body.tab-cli{padding-bottom:0}
       <div class="f"><label>TX power</label>
         <select data-k="wifi.txpower" style="max-width:160px"><option value="default">Board default</option><option value="20">20 dBm</option><option value="19">19 dBm</option><option value="18">18 dBm</option><option value="17">17 dBm</option><option value="16">16 dBm</option><option value="15">15 dBm</option><option value="14">14 dBm</option><option value="13">13 dBm</option><option value="12">12 dBm</option><option value="11">11 dBm</option><option value="10">10 dBm</option><option value="9">9 dBm</option><option value="8">8 dBm</option><option value="7">7 dBm</option><option value="6">6 dBm</option><option value="5">5 dBm</option><option value="4">4 dBm</option><option value="3">3 dBm</option><option value="2">2 dBm</option></select>
         <div class="hint" id="wifi-txp-cur"></div></div>
+    </div>
+    <div class="card">
+      <h2>Web portal</h2>
+      <div class="sw"><span><b>Start portal at boot</b><i>Serve this page on the LAN as soon as the network is up. Off = only after <code>start webconfig</code></i></span>
+        <span class="tgl"><input type="checkbox" data-k="webconfig.autostart"><u></u></span></div>
+    </div>
+    <div class="card hide" id="fw-card">
+      <h2>Firmware</h2>
+      <div class="note">Installed: <b id="fw-cur"></b> &middot; board <b id="fw-variant"></b>.<br>
+        Upload the plain firmware <code>.bin</code> built for this board &mdash; not the <code>-merged.bin</code>. The image is checked, written next to the running one, and the node reboots into it. If anything fails, the current firmware keeps running.</div>
+      <div class="f"><input type="file" id="fw-file" accept=".bin,application/octet-stream"></div>
+      <div class="prog hide" id="fw-prog"><div id="fw-bar"></div></div>
+      <div class="hint" id="fw-msg" style="margin-bottom:8px"></div>
+      <button class="btn" style="width:100%" id="fw-btn" onclick="fwUpload(false)">Upload &amp; install</button>
     </div>
     <div class="card">
       <h2>Maintenance</h2>
@@ -652,7 +668,17 @@ function boot(){
     // size for older firmware that doesn't report it.
     st.mode=s.mode;st.authed=s.auth;st.needsSetup=!!s.needs_setup;st.nslots=s.active_slots||s.runtime_slots||6;
     if(s.max_cmds>0)CLI_MAX=s.max_cmds;
+    // Boards without a WiFi station (wired-only builds) report has_wifi:false:
+    // the tab keeps the portal/maintenance cards but drops the WiFi settings.
+    // Absent on older firmware, which always has WiFi.
+    st.hasWifi=s.has_wifi!==false;
+    $("#wifi-card").classList.toggle("hide",!st.hasWifi);
+    $("#tab-wifi").textContent=st.hasWifi?"WiFi":"Network";
+    // Firmware upload: only builds with an OTA slot report fw_upload (ESP32).
+    $("#fw-card").classList.toggle("hide",!s.fw_upload);
+    $("#fw-variant").textContent=s.variant||"unknown";
     st.fw=s.fw||"";st.build=s.build_date||"";st.role=s.role||"";st.board=s.board||"";
+    $("#fw-cur").textContent=st.fw?shortVer():"?";   // after st.fw/st.build are set
     // Board-specific CLI commands this node answered for at startup. Controls
     // for anything absent stay hidden: on this board they are not commands.
     // The field is ABSENT, not empty, until the node has finished probing, and
@@ -727,6 +753,7 @@ function cfgVal(k){ // map a `set` key to its current value string, from st.cfg
     case"mqtt.owner":return q.owner;case"mqtt.email":return q.email;
     case"timezone":return q.timezone;case"timezone.offset":return String(q.timezone_offset);
     case"snmp":return q.snmp?"on":"off";case"snmp.community":return q.snmp_community;
+    case"webconfig.autostart":return(c.webconfig&&c.webconfig.autostart)?"on":"off";
   }
   return"";
 }
@@ -1030,7 +1057,9 @@ function appSave(){
   // Validate before the wifi split: a password-only change (the common LAN
   // case) never reaches the reboot path but still must match its confirm field.
   var wifiChanged=("wifi.ssid" in st.dirty)||("wifi.pwd" in st.dirty);
-  var pwdErr=adminPwdError(wifiChanged);
+  // A wired-only node (has_wifi false) never saves WiFi, so its first save IS
+  // the one that finishes onboarding and must carry the new admin password.
+  var pwdErr=adminPwdError(wifiChanged||(st.needsSetup&&!st.hasWifi));
   // The save bar is global, so the offending field may be on another tab —
   // show it, or the toast names a problem the user cannot see.
   if(pwdErr){$('#tabs button[data-t="radio"]').click();toast(pwdErr);return}
@@ -1451,6 +1480,42 @@ function wizardSave(){
 }
 
 /* ---------- reboot ---------- */
+/* ---------- firmware upload ---------- */
+// Raw .bin body to POST /api/firmware. XHR rather than fetch: only XHR reports
+// upload progress. A 409 carrying force:true is a check the operator may
+// override (other board, untagged or older image); it re-uploads with ?force=1.
+function fwUpload(force){
+  var f=$("#fw-file").files[0],msg=$("#fw-msg"),btn=$("#fw-btn"),bar=$("#fw-bar");
+  if(!f){msg.textContent="Choose a firmware .bin first.";return}
+  if(/-merged\.bin$/i.test(f.name)){msg.textContent="That is the merged (full-flash) image. Pick the plain firmware .bin for this board.";return}
+  if(!force&&!confirm("Install "+f.name+" ("+Math.round(f.size/1024)+" KB) and reboot the node?"))return;
+  var done=function(t){btn.disabled=false;$("#fw-prog").classList.add("hide");if(t!=null)msg.textContent=t};
+  btn.disabled=true;$("#fw-prog").classList.remove("hide");bar.style.width="0";
+  msg.textContent="Uploading…";
+  var x=new XMLHttpRequest();
+  x.open("POST","/api/firmware"+(force?"?force=1":""));
+  x.setRequestHeader("Content-Type","application/octet-stream");
+  x.upload.onprogress=function(e){
+    if(!e.lengthComputable)return;
+    var p=Math.round(e.loaded*100/e.total);bar.style.width=p+"%";
+    msg.textContent=p<100?"Uploading… "+p+"%":"Verifying and activating…";
+  };
+  x.onload=function(){
+    var j={};try{j=JSON.parse(x.responseText)}catch(e){}
+    if(x.status===200&&j.ok){
+      done("Installed.");
+      showReboot("New firmware installed. The node is restarting into it; this page will reconnect automatically.",true,"Updating…");
+    }else if(x.status===401){done("");st.authed=false;showLogin()}
+    else if(x.status===409&&j.force){
+      done("");
+      if(confirm((j.error||"This image could not be verified.")+"\n\nInstall it anyway?"))fwUpload(true);
+      else msg.textContent="Not installed: "+(j.error||"check failed");
+    }else done("Not installed: "+(j.error||("HTTP "+x.status)));
+  };
+  x.onerror=function(){done("Connection lost before the node confirmed. If the version shown here has not changed after a minute, nothing was installed; try again.")};
+  x.send(f);
+}
+
 function doReboot(){
   if(!confirm("Reboot this node now?"))return;
   post("/api/reboot",{}).then(function(){
@@ -1607,6 +1672,7 @@ var CLI_KEYS=[
   ["timezone.offset","UTC offset in hours {-12 to 14}",0],
   ["snmp","SNMP agent (restart required)",0,"on|off"],
   ["snmp.community","SNMP community string",0],
+  ["webconfig.autostart","Start the web portal at boot",0,"on|off"],
   ["alert","Alert channel",0,"on|off"],
   ["alert.psk","Alert channel pre-shared key",0],
   ["alert.hashtag","Alert channel hashtag",0],
@@ -2187,6 +2253,110 @@ function enterCli(){
   // hides most of the window the operator came here to read.
   if(window.matchMedia("(pointer:fine)").matches)$("#term-in").focus({preventScroll:true});
 }
+
+/* ---------- Multi SF (LOCAL ADDITION, not in upstream; see src/helpers/MultiSF.h) ----------
+   Extra receive spreading factors on the Radio tab and "which SFs go to this
+   broker" on every MQTT slot. Self-contained on purpose: it wraps the page's own
+   functions instead of editing them, so upstream page changes merge cleanly.
+   Active only when /api/config reports radio.extra_sf (WITH_MULTI_SF builds). */
+function msfOn(){return!!(st.cfg&&st.cfg.radio.extra_sf!==undefined)}
+function msfList(t){return(String(t||"").match(/\d+/g)||[]).map(Number)}
+function msfVal(k){return k in st.dirty?st.dirty[k]:cfgVal(k)}
+function msfBoxes(k,list,on,full){
+  return list.map(function(n){
+    var c=on.indexOf(n)>=0;
+    return'<label class="pk"><input type="checkbox" data-msf="'+k+'" value="'+n+'"'+(c?" checked":"")
+      +(!c&&full?" disabled":"")+'> <span>SF'+n+(n===st.cfg.radio.sf?" (main)":"")+'</span></label>';
+  }).join("");
+}
+function msfUnion(a,b){
+  return a.concat(b.filter(function(n){return a.indexOf(n)<0})).sort(function(x,y){return x-y});
+}
+function msfField(k,label,hint){
+  return'<label>'+label+'</label><input type="hidden" data-k="'+k+'"><div class="pkg"></div>'
+    +'<div class="pka"><span class="pfsum"></span></div><div class="hint">'+hint+'</div>';
+}
+function msfSync(){
+  $("#msf-card").classList.toggle("hide",!msfOn());
+  if(!msfOn())return;
+  var main=st.cfg.radio.sf,max=main>=10?1:3,extra=msfList(msfVal("extra.sf")),fits=[];
+  for(var n=main+1;n<=Math.min(12,main+4);n++)fits.push(n);
+  $$('[data-k="extra.sf"],[data-k^="mqtt"][data-k$=".sf"]').forEach(function(h){
+    var k=h.dataset.k,f=h.closest(".f"),on=msfList(msfVal(k)),sum=f.querySelector(".pfsum");
+    if(k==="extra.sf"){
+      f.querySelector(".pkg").innerHTML=msfBoxes(k,msfUnion(fits,on),on,on.length>=max);
+      var bad=on.filter(function(n){return fits.indexOf(n)<0});
+      sum.textContent=bad.length?"SF"+bad.join(", SF")+" does not fit main SF"+main
+        :on.length?"receiving SF"+[main].concat(on).join(", SF"):"main SF only";
+    }else{
+      var heard=msfUnion([main],extra);
+      f.querySelector(".pkg").innerHTML='<label class="pk"><input type="checkbox" data-msf="'+k+'" value="all"'
+        +(on.length?"":" checked")+'> <span>All</span></label>'+msfBoxes(k,msfUnion(heard,on),on,false);
+      var deaf=on.filter(function(n){return heard.indexOf(n)<0});
+      sum.textContent=deaf.length?"SF"+deaf.join(", SF")+" is not received by this node"
+        :on.length?"only SF"+on.join(", SF"):"all spreading factors";
+    }
+    f.classList.toggle("dirty",k in st.dirty);
+  });
+  $("#msf-reboot").classList.toggle("hide",st.dirty["extra.sf"]!=="off");
+}
+$("#radio-warn").closest(".card").insertAdjacentHTML("afterend",
+  '<div class="card hide" id="msf-card"><h2>Multi SF <span class="chip err hide" id="msf-reboot">reboot after saving</span></h2>'
+  +'<div class="note">Also receive packets sent on these spreading factors. Each one is a mesh of its own: packets are repeated only on the spreading factor they arrived on. Its own adverts are sent on all of them.</div>'
+  +'<div class="f">'+msfField("extra.sf","Extra spreading factors",
+    'Higher than the main SF, by 4 at most. Up to 3, or 1 when the main SF is 10 or higher. If you change the main SF, save and reboot first, then choose these.')+'</div></div>');
+buildSlots=(function(orig){return function(sel){
+  orig(sel);
+  if(!msfOn())return;
+  $$(sel+" .slot").forEach(function(card){
+    card.querySelector(".sf-filter").insertAdjacentHTML("beforebegin",'<div class="f sf-sf">'
+      +msfField("mqtt"+card.dataset.slot+".sf","Spreading factors",
+        'Which received packets go to this broker: all, a single SF, or any combination. Packets this node transmits count as the SF they were sent on. Status and neighbors are always sent.')+'</div>');
+  });
+}})(buildSlots);
+refreshSlotFields=(function(orig){return function(host,i){
+  orig(host,i);
+  var f=host&&host.querySelector('[data-slot="'+i+'"] .sf-sf');
+  if(f)f.classList.toggle("hide",host.querySelector('[data-k="mqtt'+i+'.preset"]').value==="none");
+}})(refreshSlotFields);
+cfgVal=(function(orig){return function(k){
+  return k==="extra.sf"?(st.cfg.radio.extra_sf||"off"):orig(k);
+}})(cfgVal);
+syncPacketFilters=(function(orig){return function(){orig();msfSync()}})(syncPacketFilters);   // runs after every load
+document.addEventListener("change",function(ev){
+  var k=ev.target.dataset.msf;if(!k)return;
+  var on=[];
+  ev.target.closest(".pkg").querySelectorAll("input").forEach(function(cb){if(cb.checked&&cb.value!=="all")on.push(cb.value)});
+  if(ev.target.value==="all")on=[];   // "All" replaces a selection; ticking an SF replaces "All"
+  var v=on.length?on.join(","):(k==="extra.sf"?"off":"all");
+  $$('[data-k="'+k+'"]').forEach(function(h){h.value=v});
+  markDirty(k,v);msfSync();
+});
+cliTable=(function(orig){return function(){
+  if(msfOn()&&!CLI_KEYS.some(function(k){return k[0]==="extra.sf"})){
+    CLI_KEYS.push(["extra.sf","Extra receive spreading factors, e.g. 9,10 or off",0]);
+    CLI_SLOT.push(["sf","spreading factors to publish: all, or a list such as 9,10"]);
+    cli.built=0;
+  }
+  return orig();
+}})(cliTable);
+/* ---------- end Multi SF ---------- */
+
+/* ---------- Statistics tab (LOCAL ADDITION, not in upstream; see src/helpers/NodeStatistics.h) ----------
+   Only the loader is here. The tab lives in webui/statistics.js, which the node
+   serves separately and only in WITH_STATISTICS builds. */
+enterApp=(function(orig){return function(){
+  orig();
+  if($("#t-statistics")){$("#tabs button.on").click();return}   // signed in again: resume
+  api("/api/status").then(function(s){
+    if(!s.statistics||$("#t-statistics"))return;
+    var b=document.createElement("button"),d=document.createElement("div"),j=document.createElement("script");
+    b.dataset.t="statistics";b.textContent="Statistics";$("#tabs").appendChild(b);
+    d.id="t-statistics";d.className="hide";$("#v-app").appendChild(d);
+    j.src="/statistics.js";document.body.appendChild(j);
+  }).catch(function(){});
+}})(enterApp);
+/* ---------- end Statistics ---------- */
 
 boot();
 </script>

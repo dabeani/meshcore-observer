@@ -220,6 +220,8 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 #endif
 #ifdef WITH_WEBCONFIG
   WebConfigServer* _webconfig = NULL;  // heap-allocated while running, freed on stop
+  bool _wc_autostart_done = false;     // boot autostart attempted (once per boot)
+  void maybeAutostartWebConfig();
 #endif
 
   void addPost(ClientInfo* client, const char* postData);

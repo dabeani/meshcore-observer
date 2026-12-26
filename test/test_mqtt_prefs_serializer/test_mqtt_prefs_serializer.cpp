@@ -77,6 +77,7 @@ static MQTTPrefs defaults() {
   prefs.alert_wifi_minutes = 30;
   prefs.alert_mqtt_minutes = 240;
   prefs.alert_min_interval_min = 60;
+  prefs.webconfig_autostart = WEBCONFIG_AUTOSTART_DEFAULT ? 1 : 0;   // as applyMQTTDefaults()
   prefs.mqtt_neighbors_interval = MQTT_NEIGHBORS_DEFAULT_INTERVAL_MS;
   prefs.display_timeout_secs = DISPLAY_TIMEOUT_DEFAULT_SECS;
   prefs.display_flip = 0;
@@ -737,6 +738,43 @@ TEST(MQTTPrefsSerializer, AdvertVerifyDefaultsOffRoundTripsAndRepairs) {
   EXPECT_EQ(0, prefs.mqtt_advert_verify);
 }
 
+TEST(MQTTPrefsSerializer, WebConfigAutostartDefaultsOnRoundTripsAndRepairs) {
+  MQTTPrefs source = defaults();
+  EXPECT_EQ(1, source.webconfig_autostart);   // on unless the build says otherwise
+  source.webconfig_autostart = 0;              // operator turned it off
+
+  OutputStream output;
+  MQTTPrefsSerializer writer(&source);
+  ASSERT_TRUE(writer.saveSerial(output));
+
+  MQTTPrefs loaded = defaults();
+  InputStream input(output.text());
+  MQTTPrefsSerializer reader(&loaded);
+  ASSERT_TRUE(reader.loadSerial(input));
+  bool repaired = false;
+  ASSERT_TRUE(reader.apply(&repaired));
+  EXPECT_FALSE(repaired);
+  EXPECT_EQ(0, loaded.webconfig_autostart);    // an explicit off survives a reload
+
+  // A file written before the group existed gets the default (on).
+  MQTTPrefs older = defaults();
+  InputStream legacy("{version:1,display:{timeout_s:30}}");
+  MQTTPrefsSerializer legacy_serializer(&older);
+  ASSERT_TRUE(legacy_serializer.loadSerial(legacy));
+  repaired = false;
+  ASSERT_TRUE(legacy_serializer.apply(&repaired));
+  EXPECT_EQ(1, older.webconfig_autostart);
+
+  MQTTPrefs prefs = defaults();
+  InputStream bogus("{version:1,webconfig:{autostart:7}}");
+  MQTTPrefsSerializer bogus_serializer(&prefs);
+  ASSERT_TRUE(bogus_serializer.loadSerial(bogus));
+  repaired = false;
+  ASSERT_TRUE(bogus_serializer.apply(&repaired));
+  EXPECT_TRUE(repaired);
+  EXPECT_EQ(1, prefs.webconfig_autostart);     // repaired to the default
+}
+
 TEST(MQTTPrefsSerializer, RepairsDisplayTimeoutOutOfRange) {
   MQTTPrefs prefs = defaults();
   InputStream input("{version:1,display:{timeout_s:99999}}");
@@ -895,6 +933,34 @@ TEST(MQTTPrefsSerializer, ObserverSettingsSavePreservesPollConfiguration) {
   EXPECT_EQ(target, saved_target);
   EXPECT_EQ(MQTT_POLL_PW_CUSTOM, saved.poll_pw_mode[0]);
   EXPECT_STREQ("guest-password", saved.poll_pw[0]);
+}
+
+TEST(MQTTPrefsSerializer, SlotSfRoutesDefaultToAllRoundTripAndRepair) {
+  MQTTPrefs source = defaults();
+  for (uint16_t route : source.mqtt_slot_sf) EXPECT_EQ(0, route);
+  source.mqtt_slot_sf[0] = 1u << 8;
+  source.mqtt_slot_sf[5] = (1u << 9) | (1u << 12);
+  OutputStream output;
+  MQTTPrefsSerializer writer(&source);
+  ASSERT_TRUE(writer.saveSerial(output));
+
+  MQTTPrefs loaded = defaults();
+  InputStream input(output.text());
+  MQTTPrefsSerializer reader(&loaded);
+  ASSERT_TRUE(reader.loadSerial(input));
+  bool repaired = true;
+  ASSERT_TRUE(reader.apply(&repaired));
+  EXPECT_FALSE(repaired);
+  EXPECT_EQ(0, memcmp(source.mqtt_slot_sf, loaded.mqtt_slot_sf, sizeof(source.mqtt_slot_sf)));
+
+  MQTTPrefs bad = defaults();
+  InputStream bogus("{version:1,multi_sf:{slot1:1,slot2:512}}");
+  MQTTPrefsSerializer bogus_reader(&bad);
+  ASSERT_TRUE(bogus_reader.loadSerial(bogus));
+  ASSERT_TRUE(bogus_reader.apply(&repaired));
+  EXPECT_TRUE(repaired);
+  EXPECT_EQ(0, bad.mqtt_slot_sf[0]);
+  EXPECT_EQ(512, bad.mqtt_slot_sf[1]);
 }
 
 int main(int argc, char** argv) {

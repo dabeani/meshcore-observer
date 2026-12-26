@@ -36,6 +36,15 @@
 #include "helpers/SNMPAgent.h"
 #endif
 
+#ifdef WITH_STATISTICS
+#include "helpers/esp32/SpectrumService.h"
+#include "helpers/esp32/StatisticsService.h"
+#endif
+
+#ifdef WITH_HOME_ASSISTANT
+#include "helpers/esp32/HomeService.h"
+#endif
+
 #ifdef DISPLAY_ACTIVITY_DASHBOARD
 #include <helpers/RadioActivityWindow.h>
 #endif
@@ -48,6 +57,7 @@
 #include <helpers/CommonCLI.h>
 #include <helpers/IdentityStore.h>
 #include <helpers/SimpleMeshTables.h>
+#include <helpers/MultiSFMeshTables.h>
 #include <helpers/StaticPoolPacketManager.h>
 #include <helpers/StatsFormatHelper.h>
 #include <helpers/TxtDataHelpers.h>
@@ -150,6 +160,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 #endif
 #ifdef WITH_WEBCONFIG
   WebConfigServer* _webconfig = NULL;  // heap-allocated while running, freed on stop
+  bool _wc_autostart_done = false;     // boot autostart attempted (once per boot)
+  bool webConfigNetworkUp() const;
+  void maybeAutostartWebConfig();
 #endif
 
 #if defined(WITH_MQTT_NEIGHBORS)
@@ -234,12 +247,23 @@ protected:
   }
 
   bool allowPacketForward(const mesh::Packet* packet) override;
+#ifdef WITH_STATISTICS
+  bool decideForward(const mesh::Packet* packet);   // upstream's allowPacketForward()
+#endif
   const char* getLogDateTime() override;
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
 
   void logRx(mesh::Packet* pkt, int len, float score) override;
   void logTx(mesh::Packet* pkt, int len) override;
   void logTxFail(mesh::Packet* pkt, int len) override;
+  uint32_t airtimeOf(const mesh::Packet* packet);
+#ifdef WITH_MULTI_SF
+  void beforeSend(const mesh::Packet* pkt) override;
+  void beforeChannelCheck(const mesh::Packet* next) override;
+  bool isOwnAdvert(const mesh::Packet* pkt) const;
+  uint8_t txSF(const mesh::Packet* pkt) const;      // the SF this packet is sent on
+  void queueAdvertOnExtraSFs(const mesh::Packet* pkt);
+#endif
   int calcRxDelay(float score, uint32_t air_time) const override;
 
   uint32_t getRetransmitDelay(const mesh::Packet* packet) override;
@@ -486,6 +510,9 @@ public:
     return false;
   }
   void buildStatsJson(char* buf, size_t buf_size) override;
+#ifdef WITH_HOME_ASSISTANT
+  void homeSnapshot();
+#endif
 #endif
 
   // To check if there is pending work

@@ -1,0 +1,244 @@
+#include <gtest/gtest.h>
+#include <vector>
+
+#include "helpers/MultiSF.h"
+#include "helpers/CadGuard.h"
+#include "helpers/MultiSFMeshTables.h"
+#include "helpers/StaticPoolPacketManager.cpp"
+
+static std::string text(uint16_t route) {
+  char buf[MultiSF::kTextSize];
+  MultiSF::format(route, buf);
+  return buf;
+}
+
+TEST(MultiSF, ParsesAllAndListsAndFormatsThemBack) {
+  uint16_t route = 1;
+  for (const char* all : {"", " ", "all", " all"}) {
+    ASSERT_TRUE(MultiSF::parse(all, &route)) << all;
+    EXPECT_EQ(MultiSF::kAll, route);
+  }
+  EXPECT_EQ("all", text(route));
+  ASSERT_TRUE(MultiSF::parse(" 10, 9,9", &route));
+  EXPECT_EQ("9,10", text(route));
+  ASSERT_TRUE(MultiSF::parse("5,6,7,8,9,10,11,12", &route));
+  EXPECT_EQ("5,6,7,8,9,10,11,12", text(route));
+  EXPECT_LT(text(route).size(), MultiSF::kTextSize);
+  EXPECT_TRUE(MultiSF::isValid(route));
+}
+
+TEST(MultiSF, RejectsBadInputAndLeavesTheOutputAlone) {
+  uint16_t route = 0x100;
+  for (const char* bad : {"4", "13", "9,", ",9", "9;10", "sf9", "all,9", "9 10", "99999999999"}) {
+    EXPECT_FALSE(MultiSF::parse(bad, &route)) << bad;
+    EXPECT_EQ(0x100, route);
+  }
+}
+
+TEST(MultiSF, RoutesByReceivedSF) {
+  uint16_t main_only, extras;
+  ASSERT_TRUE(MultiSF::parse("8", &main_only));
+  ASSERT_TRUE(MultiSF::parse("9,10", &extras));
+  EXPECT_TRUE(MultiSF::allows(main_only, 8));
+  EXPECT_FALSE(MultiSF::allows(main_only, 9));
+  EXPECT_FALSE(MultiSF::allows(extras, 8));
+  EXPECT_TRUE(MultiSF::allows(extras, 10));
+  EXPECT_TRUE(MultiSF::allows(MultiSF::kAll, 12));
+  EXPECT_TRUE(MultiSF::allows(main_only, 0));    // unknown SF is not dropped
+}
+
+TEST(MultiSF, FormatsExtraList) {
+  char buf[MultiSF::kTextSize];
+  const uint8_t none[4] = {0}, two[4] = {10, 9, 0, 0};
+  MultiSF::formatExtra(none, buf);
+  EXPECT_STREQ("off", buf);
+  MultiSF::formatExtra(two, buf);
+  EXPECT_STREQ("9,10", buf);
+}
+
+TEST(MultiSF, PacketSfAndSendSf) {
+  using namespace MultiSF;
+  EXPECT_EQ(0, packetSF(7, 7));             // main
+  EXPECT_EQ(8, packetSF(8, 7));
+  EXPECT_EQ(kUnknownSF, packetSF(0, 7));    // never taken for the main SF
+  EXPECT_EQ(kUnknownSF, packetSF(13, 7));
+  EXPECT_EQ(7, sendSF(0, 7));
+  EXPECT_EQ(7, sendSF(kUnknownSF, 7));
+  for (uint8_t sf = kMinSF; sf <= kMaxSF; sf++) EXPECT_EQ(sf, sendSF(packetSF(sf, 7), 7));   // out where it came in
+}
+
+static mesh::Packet packetOn(uint8_t sf, uint8_t seed, uint8_t route = ROUTE_TYPE_FLOOD) {
+  mesh::Packet p;
+  p.header = route | (PAYLOAD_TYPE_ACK << PH_TYPE_SHIFT);
+  p.payload[0] = seed;
+  p.payload_len = 1;
+  p._sf = sf;
+  return p;
+}
+
+TEST(MultiSFMeshTables, RepeatsOncePerSF) {
+  MultiSFMeshTables t;
+  for (uint8_t sf : {0, 8, 9, 10, 255}) {
+    mesh::Packet p = packetOn(sf, 1);
+    EXPECT_FALSE(t.wasSeen(&p));
+    t.markSeen(&p);
+    EXPECT_TRUE(t.wasSeen(&p));
+  }
+  mesh::Packet sf8 = packetOn(8, 1), sf9 = packetOn(9, 1), main_sf = packetOn(0, 1);
+  t.clear(&sf8);
+  EXPECT_FALSE(t.wasSeen(&sf8));
+  EXPECT_TRUE(t.wasSeen(&sf9));
+  EXPECT_TRUE(t.wasSeen(&main_sf));
+}
+
+TEST(MultiSFMeshTables, ABusySFDoesNotPushOutAnother) {
+  MultiSFMeshTables t;
+  mesh::Packet quiet = packetOn(8, 1);
+  t.markSeen(&quiet);
+  for (int i = 0; i < 2 * MAX_PACKET_HASHES; i++) {
+    mesh::Packet p = packetOn(0, (uint8_t)i);
+    p.payload[1] = (uint8_t)(i >> 8);
+    p.payload_len = 2;
+    t.markSeen(&p);
+  }
+  EXPECT_TRUE(t.wasSeen(&quiet));
+}
+
+TEST(MultiSFMeshTables, ANewSFTakesTheIdlestFilterEmpty) {
+  MultiSFMeshTables t;
+  for (uint8_t sf : {8, 9, 10, 11}) { mesh::Packet p = packetOn(sf, 1); t.markSeen(&p); }
+  mesh::Packet sf8 = packetOn(8, 1), sf9 = packetOn(9, 1), sf12 = packetOn(12, 1);
+  EXPECT_TRUE(t.wasSeen(&sf8));    // now SF9 is the idlest
+  EXPECT_FALSE(t.wasSeen(&sf12));
+  mesh::Packet other = packetOn(12, 2);
+  t.markSeen(&other);
+  EXPECT_FALSE(t.wasSeen(&sf12));  // nothing left over from SF9
+  EXPECT_FALSE(t.wasSeen(&sf9));
+  EXPECT_TRUE(t.wasSeen(&sf8));
+}
+
+TEST(MultiSFMeshTables, CountsDuplicatesOfAllSFs) {
+  MultiSFMeshTables t;
+  for (uint8_t sf : {0, 8}) {
+    mesh::Packet f = packetOn(sf, 1), d = packetOn(sf, 2, ROUTE_TYPE_DIRECT);
+    t.markSeen(&f); t.markSeen(&d);
+    t.wasSeen(&f); t.wasSeen(&d); t.wasSeen(&d);
+  }
+  EXPECT_EQ(t.getNumFloodDups(), 2u);
+  EXPECT_EQ(t.getNumDirectDups(), 4u);
+  mesh::MeshTables* tables = &t;   // as upstream code reads it
+  EXPECT_EQ(((SimpleMeshTables*)tables)->getNumDirectDups(), 2u);
+  t.resetStats();
+  EXPECT_EQ(t.getNumFloodDups() + t.getNumDirectDups(), 0u);
+}
+
+// Three Multi SF repeaters in earshot of each other, and a packet that is on both SFs:
+// each repeats it once per SF, on that SF, and then it is quiet.
+TEST(MultiSFMeshTables, NeighbouringRepeatersDoNotBlockOrLoop) {
+  MultiSFMeshTables node[3];
+  std::vector<std::pair<int, uint8_t>> air = {{-1, 0}, {-1, 8}};   // sender, SF
+  int sent[3][2] = {};
+  for (size_t i = 0; i < air.size() && i < 100; i++) {
+    for (int n = 0; n < 3; n++) {
+      if (n == air[i].first) continue;
+      mesh::Packet p = packetOn(air[i].second, 1);
+      if (node[n].wasSeen(&p)) continue;
+      node[n].markSeen(&p);
+      sent[n][p._sf == 8]++;
+      air.push_back({n, p._sf});
+    }
+  }
+  EXPECT_EQ(air.size(), 2u + 3 * 2);
+  for (auto& s : sent) { EXPECT_EQ(s[0], 1); EXPECT_EQ(s[1], 1); }
+}
+
+TEST(CadGuard, WaitsWhileAPacketIsOnAir) {
+  CadGuard g;
+  EXPECT_FALSE(g.hold(7, false, 0, 1000));
+  for (uint32_t t = 100; t < 900; t += 200) EXPECT_TRUE(g.hold(7, true, t, 1000));
+  EXPECT_FALSE(g.hold(7, false, 900, 1000));
+  EXPECT_EQ(g.stats(7).cut, 0u);
+  EXPECT_EQ(g.threshold(7), 56);
+}
+
+TEST(CadGuard, NeverWaitsLongerThanAPacketAndGetsLessSensitive) {
+  CadGuard g;
+  uint32_t t = 0xFFFFFF00;               // the clock wraps meanwhile
+  for (int round = 0; round < 6; round++, t += 5000) {
+    uint32_t began = t;
+    while (g.hold(8, true, t, 1700)) t += 240;
+    EXPECT_GE(t - began, 1700u);
+    EXPECT_LE(t - began, 1700u + 240);
+  }
+  EXPECT_EQ(g.stats(8).cut, 6u);
+  EXPECT_EQ(g.threshold(8), 58 + CadGuard::kMaxRaise);
+  EXPECT_EQ(g.threshold(7), 56);         // each SF on its own
+  for (int i = 0; i < CadGuard::kMaxRaise * CadGuard::kFreeToLower; i++) EXPECT_FALSE(g.hold(8, false, t += 300, 1700));
+  EXPECT_EQ(g.threshold(8), 58);         // back once the channel is quiet
+}
+
+TEST(CadGuard, ANewWaitStartsAfterAGapOrOnAnotherSF) {
+  CadGuard g;
+  EXPECT_TRUE(g.hold(7, true, 0, 1000));
+  EXPECT_TRUE(g.hold(7, true, 5000, 1000));     // a packet was received in between
+  EXPECT_TRUE(g.hold(8, true, 5900, 1000));
+  EXPECT_TRUE(g.hold(8, true, 6800, 1000));
+  EXPECT_FALSE(g.hold(8, true, 6900, 1000));
+  EXPECT_FALSE(g.hold(4, true, 0, 1000));       // not an SF
+}
+
+TEST(CadGuard, FormatsWholeEntriesOnly) {
+  CadGuard g;
+  char text[140];
+  g.format(text, sizeof(text));
+  EXPECT_STREQ(text, "no checks yet");
+  g.hold(7, true, 0, 1000);
+  g.hold(8, false, 0, 1000);
+  g.format(text, sizeof(text));
+  EXPECT_STREQ(text, "SF7: 1 checks, 1 busy, 0 cut off, +0; SF8: 1 checks, 0 busy, 0 cut off, +0");
+  g.format(text, 45);
+  EXPECT_STREQ(text, "SF7: 1 checks, 1 busy, 0 cut off, +0");
+}
+
+// Two foreign nodes carry everything between SF7 and SF8, both ways and without any
+// filter of their own. Three of our repeaters hear all of it.
+TEST(MultiSFMeshTables, ForeignBridgesDoNotMakeUsLoop) {
+  MultiSFMeshTables node[3];
+  struct Tx { int from; uint8_t sf; };
+  std::vector<Tx> air = {{-1, 0}};
+  int sent[3][2] = {};
+  for (size_t i = 0; i < air.size() && i < 500; i++) {
+    for (int n = 0; n < 3; n++) {
+      if (n == air[i].from) continue;
+      mesh::Packet p = packetOn(air[i].sf, 1);
+      if (node[n].wasSeen(&p)) continue;
+      node[n].markSeen(&p);
+      sent[n][p._sf == 8]++;
+      air.push_back({n, p._sf});
+    }
+    for (int b = 10; b < 12; b++) {
+      if (b != air[i].from) air.push_back({b, (uint8_t)(air[i].sf ? 0 : 8)});
+    }
+  }
+  for (auto& s : sent) { EXPECT_EQ(s[0], 1); EXPECT_EQ(s[1], 1); }
+}
+
+TEST(PacketQueue, PeekNamesThePacketGetReturns) {
+  PacketQueue q(4);
+  mesh::Packet a, b, c, d;
+  EXPECT_EQ(q.peek(100), nullptr);
+  q.add(&a, 3, 10); q.add(&b, 1, 50); q.add(&c, 1, 20); q.add(&d, 0, 900);
+  for (uint32_t now : {5u, 15u, 60u, 60u, 60u, 1000u, 1000u}) {
+    mesh::Packet* next = q.peek(now);
+    int n = q.count();
+    EXPECT_EQ(q.peek(now), next);
+    EXPECT_EQ(q.count(), n);
+    EXPECT_EQ(q.get(now), next);
+  }
+  EXPECT_EQ(q.count(), 0);
+}
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

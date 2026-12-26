@@ -1,5 +1,10 @@
 #pragma once
 
+#if defined(WITH_MQTT_BRIDGE) && !defined(ESP_PLATFORM)
+// nRF52 + RAK13800 Ethernet builds: plain-MQTT bridge with the same public API.
+#include "helpers/bridges/MQTTEthernetBridge.h"
+#else
+
 #include "MeshCore.h"
 #include "helpers/bridges/BridgeBase.h"
 #include "helpers/NetworkLink.h"
@@ -9,6 +14,7 @@
 #include <Timezone.h>
 #include "helpers/JWTHelper.h"
 #include "helpers/MQTTPacketFilter.h"
+#include "helpers/MultiSF.h"
 #include "helpers/MQTTPayloadBuilder.h"   // MQTTConnHealth
 #include "helpers/MQTTPresets.h"
 #include "helpers/MQTTPresetPolicy.h"
@@ -245,6 +251,9 @@ private:
     uint8_t raw_data[256];
     uint8_t raw_len;
     bool has_raw_data;
+#ifdef WITH_MULTI_SF
+    uint8_t sf;   // received or sent on this SF, 0 = unknown (MultiSF.h)
+#endif
   };
 
   #if defined(BOARD_HAS_PSRAM)
@@ -395,6 +404,11 @@ private:
   float   _staged_snr       = 0.0f;
   float   _staged_rssi      = 0.0f;
   bool    _staged_raw_valid = false;
+#ifdef WITH_MULTI_SF
+  uint8_t _staged_sf     = 0;   // Core 1 only, like the staging above
+  uint8_t _tx_sf = 0;       // SF of the packet handed to sendPacket() next, 0 = main
+  uint8_t _publishing_sf = 0;   // Core 0 only: SF of the queue item being published
+#endif
 
   // Core 0-owned copy of the most recent raw data — written only by processPacketQueue()
   // on Core 0, read only by publishStatus() on Core 0. No mutex required.
@@ -755,6 +769,14 @@ public:
   void setBoardModel(const char* board_model);
   void setBuildDate(const char* build_date);
   void storeRawRadioData(const uint8_t* raw_data, int len, float snr, float rssi);
+#ifdef WITH_MULTI_SF
+  /** SF the packet passed to the next onPacketReceived() was heard on. */
+  void setTransmittedSF(uint8_t sf) { _tx_sf = sf; }
+  void setReceivedSF(uint8_t sf) {
+    _staged_sf = sf;
+    MQTT_DEBUG_PRINTLN("RX on SF%u", (unsigned)sf);
+  }
+#endif
   void setMessageTypes(bool status, bool packets, bool raw);
 
 #if defined(WITH_MQTT_NEIGHBORS)
@@ -947,3 +969,5 @@ public:
 };
 
 #endif
+
+#endif // !ESP_PLATFORM (MQTTEthernetBridge.h)

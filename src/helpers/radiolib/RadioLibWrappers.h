@@ -92,6 +92,19 @@ public:
   virtual bool setRxBoostedGainMode(bool) { return false; }
   virtual bool getRxBoostedGainMode() const { return false; }
   
+  // LOCAL ADDITION for the spectrum view (src/helpers/Spectrum.h).
+  struct Tuning { uint32_t hz, bw_hz; uint32_t preamble_ms; };
+  virtual bool tuning(Tuning& t) const { return false; }       // false = peek() is not supported
+  // Leaves the own channel to measure the level (dBm) on n others, then receives again.
+  // Only while listening() is 1. false: not measured.
+  virtual bool peek(uint32_t first_hz, uint32_t step_hz, int n, int8_t* dbm, uint32_t settle_us) { return false; }
+  int listening() { return getRadioState() != 1 /* STATE_RX */ ? 0 : isReceivingPacket() ? 2 : 1; }   // 2 = a packet is arriving
+  static Tuning tuningOf(float mhz, float khz, uint8_t sf) {
+    const uint32_t bw = (uint32_t)(khz * 1000.0f + 0.5f);
+    return Tuning{(uint32_t)((double)mhz * 1e6 + 0.5), bw, (uint32_t)preambleLengthForSF(sf) * (1000UL << sf) / bw};
+  }
+  static int8_t toDbm(float v) { return (int8_t)(v < -127.0f ? -127 : v > 0.0f ? 0 : v); }
+
   virtual bool configSideDetectors(const uint8_t sideDetSFs[], uint8_t num, float bw) { return false; }
 };
 

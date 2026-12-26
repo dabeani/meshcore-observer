@@ -93,6 +93,21 @@ static inline void applyMQTTDefaults(MQTTPrefs* prefs) {
     prefs->mqtt_slot_packet_filter[i] = MQTTPacketFilter::kAllPacketTypes;
   }
 
+  // Optional build-time broker for slot 1 (a "custom" preset), e.g. an own
+  // Mosquitto server. Only seeds fresh/reset prefs; `set mqtt1.*` overrides.
+#ifdef MQTT_DEFAULT_SLOT1_HOST
+  strncpy(prefs->mqtt_slot_host[0], MQTT_DEFAULT_SLOT1_HOST, sizeof(prefs->mqtt_slot_host[0]) - 1);
+#endif
+#ifdef MQTT_DEFAULT_SLOT1_PORT
+  prefs->mqtt_slot_port[0] = MQTT_DEFAULT_SLOT1_PORT;
+#endif
+#ifdef MQTT_DEFAULT_SLOT1_USERNAME
+  strncpy(prefs->mqtt_slot_username[0], MQTT_DEFAULT_SLOT1_USERNAME, sizeof(prefs->mqtt_slot_username[0]) - 1);
+#endif
+#ifdef MQTT_DEFAULT_SLOT1_PASSWORD
+  strncpy(prefs->mqtt_slot_password[0], MQTT_DEFAULT_SLOT1_PASSWORD, sizeof(prefs->mqtt_slot_password[0]) - 1);
+#endif
+
   if (MQTT_DEFAULT_IATA[0] != '\0') {
     strncpy(prefs->mqtt_iata, MQTT_DEFAULT_IATA, sizeof(prefs->mqtt_iata) - 1);
     prefs->mqtt_iata[sizeof(prefs->mqtt_iata) - 1] = '\0';
@@ -118,6 +133,7 @@ static inline void applyMQTTDefaults(MQTTPrefs* prefs) {
 
   prefs->display_timeout_secs = DISPLAY_TIMEOUT_DEFAULT_SECS;
   prefs->display_flip = 0;
+  prefs->webconfig_autostart = WEBCONFIG_AUTOSTART_DEFAULT ? 1 : 0;
   prefs->network_setup_complete = 0;
   // Keep the poll channel's existing settings when saving observer preferences.
   prefs->poll_interval_min = MQTT_POLL_INTERVAL_DEFAULT;

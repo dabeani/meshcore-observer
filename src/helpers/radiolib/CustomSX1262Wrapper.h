@@ -54,5 +54,45 @@ public:
     return ((CustomSX1262 *)_radio)->getRxBoostedGainMode();
   }
 
+  bool tuning(Tuning& t) const override {
+    auto r = (CustomSX1262 *)_radio;
+    t = tuningOf(r->freqMHz, r->bandwidthKhz, r->spreadingFactor);
+    return true;
+  }
+
+  bool peek(uint32_t first_hz, uint32_t step_hz, int n, int8_t* dbm, uint32_t settle_us) override {
+    auto r = (CustomSX1262 *)_radio;
+    auto tune = [&](uint32_t hz) {
+      int16_t status = r->standby(RADIOLIB_SX126X_STANDBY_XOSC, false);
+      if (status == RADIOLIB_ERR_NONE) status = r->setRfFrequency((uint32_t)(((uint64_t)hz << 25) / 32000000UL));
+      if (status == RADIOLIB_ERR_NONE) status = r->clearIrqStatus();
+      r->mod->setRfSwitchState(Module::MODE_RX);
+      if (status == RADIOLIB_ERR_NONE) status = r->setRx(RADIOLIB_SX126X_RX_TIMEOUT_INF);
+      return status == RADIOLIB_ERR_NONE;
+    };
+    // Until its filters have settled, about 2 ms, the chip reports -127.5 dBm.
+    auto level = [&]() {
+      float v = -127.5f;
+      for (const uint32_t began = micros(); v < -127.0f && micros() - began < 5000;) {
+        delayMicroseconds(50);
+        v = r->getRSSI(false);
+      }
+      delayMicroseconds(settle_us);
+      return r->getRSSI(false);
+    };
+    bool ok = true;
+    for (int i = 0; i < n && ok; i++) {
+      ok = tune(first_hz + (uint32_t)i * step_hz);
+      dbm[i] = ok ? toDbm(level()) : -127;
+    }
+    if (!tune((uint32_t)((double)r->freqMHz * 1e6 + 0.5))) {
+      r->setFrequency(r->freqMHz);
+      RadioLibWrapper::idle();   // the next loop starts receiving anew
+      return false;
+    }
+    level();                     // the noise floor is measured from the same values
+    return ok;
+  }
+
   void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); }
 };

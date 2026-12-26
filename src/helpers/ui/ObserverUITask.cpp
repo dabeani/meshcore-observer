@@ -8,9 +8,16 @@
 #include <helpers/ui/DisplayFrameSignature.h>
 #endif
 
-#ifdef WITH_MQTT_BRIDGE
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
 #include <WiFi.h>
 #include <helpers/esp32/WebConfigServer.h>   // defines WITH_WEBCONFIG on ESP32
+#elif defined(WITH_MQTT_BRIDGE)
+#include <helpers/bridges/MQTTBridge.h>
+#include <RAK13800_W5100S.h>
+#endif
+
+#ifdef WITH_HOME_ASSISTANT
+#include <helpers/esp32/HomeService.h>
 #endif
 
 #ifndef AUTO_OFF_MILLIS
@@ -18,6 +25,21 @@
 #endif
 #define BOOT_SCREEN_MILLIS   4000   // 4 seconds
 #define POWEROFF_DELAY       3000
+
+#ifdef WITH_MQTT_BRIDGE
+// IP of the active uplink, or false while it is down. ESP32 reports the WiFi
+// station; nRF52 + RAK13800 reports the Ethernet lease once DHCP is done.
+static bool observerUplinkIP(IPAddress& ip) {
+#ifdef ESP_PLATFORM
+  if (WiFi.status() != WL_CONNECTED) return false;
+  ip = WiFi.localIP();
+#else
+  if (MQTTBridge::getWifiConnectedAtMillis() == 0) return false;
+  ip = Ethernet.localIP();
+#endif
+  return true;
+}
+#endif
 
 // Wrap-safe deadline test: the signed difference stays correct across a millis() rollover.
 static inline bool millisReached(unsigned long now, unsigned long deadline) {
@@ -60,11 +82,38 @@ void ObserverUITask::applyDisplayFlip() {
 // compiled-in default. Read on every use so a `set display.timeout` takes
 // effect immediately.
 unsigned long ObserverUITask::displayTimeoutMillis() const {
+#ifdef WITH_HOME_ASSISTANT
+  if (HomeService::settings().screen == Home::SCREEN_ON) return 0;
+  // "off" still shows the screen for a while after a press of the button.
+  if (HomeService::settings().screen == Home::SCREEN_OFF && _observer_prefs && _observer_prefs->display_timeout_secs == 0) return AUTO_OFF_MILLIS;
+#endif
 #ifdef WITH_MQTT_BRIDGE
   if (_observer_prefs) return (unsigned long)_observer_prefs->display_timeout_secs * 1000UL;
 #endif
   return AUTO_OFF_MILLIS;
 }
+
+#ifdef WITH_HOME_ASSISTANT
+// `display.mode` and `display.brightness`, when they change (see HomeSettings.h).
+void ObserverUITask::applyHomeSettings() {
+  const Home::Settings& h = HomeService::settings();
+  if (h.brightness != _brightness_seen) {
+    _brightness_seen = h.brightness;
+    _display->setBrightness(h.brightness);
+  }
+  if (h.screen != _screen_seen) {
+    const bool at_boot = _screen_seen == 0xFF;
+    _screen_seen = h.screen;
+    _timeout_seen = displayTimeoutMillis();   // or the check below would start the countdown again
+    if (h.screen == Home::SCREEN_OFF) {
+      _auto_off = millis() + (at_boot ? BOOT_SCREEN_MILLIS : 0);
+    } else if (!at_boot) {
+      wakeDisplay();
+      extendAutoOff();
+    }
+  }
+}
+#endif
 
 bool ObserverUITask::inBootScreen() {
   if (!_boot_screen_done && (unsigned long)(millis() - _started_at) >= BOOT_SCREEN_MILLIS) {
@@ -136,8 +185,8 @@ void ObserverUITask::renderHome() {
   _display->print(tmp);
 
 #ifdef WITH_MQTT_BRIDGE
-  if (WiFi.status() == WL_CONNECTED) {
-    IPAddress ip = WiFi.localIP();
+  IPAddress ip;
+  if (observerUplinkIP(ip)) {
     _display->setCursor(0, 40);
     _display->setColor(UIColor::primary_txt);
     snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
@@ -262,9 +311,9 @@ uint32_t ObserverUITask::getFrameSignature() {
 
 uint32_t ObserverUITask::homeSignature(uint32_t signature) {
 #ifdef WITH_MQTT_BRIDGE
-  if (WiFi.status() == WL_CONNECTED) {
+  IPAddress ip;
+  if (observerUplinkIP(ip)) {
     char tmp[24];
-    IPAddress ip = WiFi.localIP();
     snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
     signature = DisplayFrameSignature::append(signature, tmp);
   } else {
@@ -302,6 +351,9 @@ void ObserverUITask::loop() {
 #endif
 
   pollInput(millis());
+#ifdef WITH_HOME_ASSISTANT
+  applyHomeSettings();
+#endif
 
   if (_display->isOn()) {
     if (millisReached(millis(), _next_refresh)) {

@@ -12,6 +12,7 @@
 #ifdef WITH_MQTT_BRIDGE
 
 #include <helpers/MQTTPollPrefsSerializer.h>
+#include <helpers/MultiSFPrefsSerializer.h>
 
 static const int32_t MQTT_PREFS_JSON_FORMAT_VERSION = 1;
 
@@ -485,6 +486,26 @@ class MQTTPrefsSerializer : public ConfigSerializer {
     }
   };
 
+  class WebConfigPrefs : public ConfigSerializer {
+    MQTTPrefs* _prefs;
+    int32_t _autostart;
+    bool _seen_autostart = false;
+  protected:
+    void structure() override {
+      defStrict("autostart", _autostart, _seen_autostart);
+    }
+  public:
+    explicit WebConfigPrefs(MQTTPrefs* prefs)
+        : _prefs(prefs), _autostart(prefs->webconfig_autostart) {}
+    void apply(bool* repaired) {
+      if (_autostart < 0 || _autostart > 1) {
+        _autostart = WEBCONFIG_AUTOSTART_DEFAULT ? 1 : 0;
+        *repaired = true;
+      }
+      _prefs->webconfig_autostart = static_cast<uint8_t>(_autostart);
+    }
+  };
+
   MQTTPrefs* _prefs;
   int32_t _version = MQTT_PREFS_JSON_FORMAT_VERSION;
   bool _seen_version = false;
@@ -496,6 +517,8 @@ class MQTTPrefsSerializer : public ConfigSerializer {
   AlertPrefs _alert;
   DisplayPrefs _display;
   MQTTPollPrefsSerializer _poll;
+  WebConfigPrefs _webconfig;
+  MultiSFPrefsSerializer _multi_sf;
 
 protected:
   void structure() override {
@@ -508,6 +531,8 @@ protected:
     def("alert", _alert);
     def("display", _display);
     def("poll", _poll);
+    def("webconfig", _webconfig);
+    def("multi_sf", _multi_sf);
   }
 
 public:
@@ -515,7 +540,7 @@ public:
       : _prefs(prefs), _wifi(prefs),
         _time(prefs, repair_defaults ? repair_defaults : prefs),
         _mqtt(prefs, repair_defaults ? repair_defaults : prefs), _snmp(prefs),
-        _radio(prefs), _alert(prefs), _display(prefs), _poll(prefs) {}
+        _radio(prefs), _alert(prefs), _display(prefs), _poll(prefs), _webconfig(prefs), _multi_sf(prefs) {}
 
   bool hasSupportedVersion() const {
     return _seen_version && _version == MQTT_PREFS_JSON_FORMAT_VERSION;
@@ -535,6 +560,8 @@ public:
     _alert.apply(repaired);
     _display.apply(repaired);
     _poll.apply(repaired);
+    _webconfig.apply(repaired);
+    _multi_sf.apply(repaired);
     return true;
   }
 

@@ -39,6 +39,12 @@ public:
   */
   virtual uint32_t getEstAirtimeFor(int len_bytes) = 0;
 
+  /**
+   * \returns  air-time of the packet just received, in milliseconds. Differs from getEstAirtimeFor()
+   *           on radios that receive on several spreading factors.
+  */
+  virtual uint32_t getRxAirtimeFor(int len_bytes) { return getEstAirtimeFor(len_bytes); }
+
   virtual float packetScore(float snr, int packet_len) = 0;
 
   /**
@@ -106,6 +112,7 @@ public:
 
   virtual void queueOutbound(Packet* packet, uint8_t priority, uint32_t scheduled_for) = 0;
   virtual Packet* getNextOutbound(uint32_t now) = 0;    // by priority
+  virtual Packet* peekNextOutbound(uint32_t now) const { return NULL; }   // the same packet, left in the queue. NULL = none or unknown
   virtual int getOutboundCount(uint32_t now) const = 0;
   virtual int getOutboundTotal() const = 0;
   virtual int getFreeCount() const = 0;
@@ -187,6 +194,9 @@ protected:
   virtual void logRx(Packet* packet, int len, float score) { }   // hooks for custom logging
   virtual void logTx(Packet* packet, int len) { }
   virtual void logTxFail(Packet* packet, int len) { }
+  uint8_t _reply_sf = 0;   // SF of the packet being processed: answers created meanwhile go out on it (see helpers/MultiSF.h)
+  virtual void beforeChannelCheck(const Packet* next) { }   // isReceiving() is asked for this packet, NULL = unknown (see helpers/CadGuard.h)
+  virtual void beforeSend(const Packet* packet) { }   // last call before the radio gets the packet (see helpers/MultiSF.h)
   virtual const char* getLogDateTime() { return ""; }
 
   virtual float getAirtimeBudgetFactor() const;

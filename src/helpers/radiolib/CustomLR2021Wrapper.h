@@ -2,6 +2,8 @@
 
 #include "CustomLR2021.h"
 #include "RadioLibWrappers.h"
+#include "helpers/CadGuard.h"
+#include "helpers/MultiSF.h"
 
 #ifndef USE_LR2021
 #define USE_LR2021
@@ -17,6 +19,7 @@ public:
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
     auto r = (CustomLR2021 *)_radio;
+    _mainSF = _nextTxSF = 0;   // cuts off a transmission on another SF; do not return to the old main SF
     // LR2021 only accepts RF/modulation config commands while in STANDBY mode.
     // Re-configuring while in continuous RX gets silently rejected (-706),
     // which broke hot frequency changes over BLE.
@@ -33,7 +36,25 @@ public:
     PacketMillis pm = calcMaxPacketMillis(sf, bw, cr, preambleLengthForSF(sf));
     r->setPreambleMillis(pm.preambleMillis);      // pure in-memory setters, no standby needed
     r->setMaxPayloadMillis(pm.payloadMillis);
+    allowForExtraSFs();
+  }
 
+  // A packet on an extra SF lasts longer. With the main SF's times, isReceivingPacket()
+  // gives it up halfway through its preamble, and the node may send into it.
+  void allowForExtraSFs() {
+    auto r = (CustomLR2021 *)_radio;
+    const uint8_t main = getSpreadingFactor();
+    PacketMillis longest = calcMaxPacketMillis(main, r->getBandwidthKhz(), r->getCodingRateDenom(), preambleLengthForSF(main));
+    const uint32_t payload = longest.payloadMillis, air = getEstAirtimeOnSF(main, MAX_TRANS_UNIT);
+    for (size_t i = 0; i < _numSideDet; i++) {
+      const uint8_t sf = _sideDet[i].sf;
+      const uint32_t pre = (preambleLengthForSF(sf) + 13) * ((uint32_t)1000 << sf) / (uint32_t)(r->getBandwidthKhz() * 1000) + 1;
+      const uint32_t pay = (uint32_t)((uint64_t)payload * getEstAirtimeOnSF(sf, MAX_TRANS_UNIT) / (air ? air : 1));
+      if (pre > longest.preambleMillis) longest.preambleMillis = pre;
+      if (pay > longest.payloadMillis) longest.payloadMillis = pay;
+    }
+    r->setPreambleMillis(longest.preambleMillis);
+    r->setMaxPayloadMillis(longest.payloadMillis);
   }
 
   bool configSideDetectors(const uint8_t* sideDetSFs, uint8_t num, float bw) override {
@@ -63,10 +84,77 @@ public:
     if (status == RADIOLIB_ERR_NONE) {
       for (int i = 0; i < num; i++) { _sideDet[i] = tmp[i]; }
       _numSideDet = num;
+      allowForExtraSFs();
     } else {
       return false;
     }
     
+    return true;
+  }
+
+  // SF of the last received packet: the main SF, or the side detector's. 0 = unknown.
+  uint8_t getLastRxSF() const { return _rxSF; }
+
+  int recvRaw(uint8_t* bytes, int sz) override {
+    int len = RadioLibWrapper::recvRaw(bytes, sz);
+    if (len > 0) _rxSF = readRxSF();   // at once: the chip keeps it for the latest packet only
+    return len;
+  }
+
+  uint8_t readRxSF() {
+    uint8_t detector = 0xFF;   // RadioLib leaves it unset when the chip reports none
+    int16_t status = ((CustomLR2021 *)_radio)->getLoRaPacketStatus(NULL, NULL, NULL, NULL, NULL, NULL, &detector);
+    if (status != RADIOLIB_ERR_NONE) return 0;
+    if (detector == 0) return getSpreadingFactor();
+    return detector <= _numSideDet ? _sideDet[detector - 1].sf : 0;
+  }
+
+  // Send the next packet on another SF, once. 0 = the main SF.
+  void setNextTxSF(uint8_t sf) { _nextTxSF = sf == getSpreadingFactor() ? 0 : sf; }
+
+  uint32_t getEstAirtimeFor(int len_bytes) override {
+    return _nextTxSF ? getEstAirtimeOnSF(_nextTxSF, len_bytes) : RadioLibWrapper::getEstAirtimeFor(len_bytes);
+  }
+
+  uint32_t getRxAirtimeFor(int len_bytes) override {
+    return _rxSF ? getEstAirtimeOnSF(_rxSF, len_bytes) : getEstAirtimeFor(len_bytes);
+  }
+
+  uint32_t getEstAirtimeOnSF(uint8_t sf, int len_bytes) const {
+    auto r = (CustomLR2021 *)_radio;
+    return MultiSF::airtimeMs(sf, r->getBandwidthKhz(), r->getCodingRateDenom(), preambleLengthForSF(sf), len_bytes);
+  }
+
+  bool startSendRaw(const uint8_t* bytes, int len) override {
+    if (_mainSF && !restoreMainSF()) return false;   // still on another SF: rather lose a packet than mix SFs
+    if (!_nextTxSF) return RadioLibWrapper::startSendRaw(bytes, len);
+    auto r = (CustomLR2021 *)_radio;
+    _mainSF = getSpreadingFactor();
+    r->standby();
+    int16_t status = r->setSpreadingFactor(_nextTxSF);
+    updatePreamble(_nextTxSF);
+    MESH_DEBUG_PRINTLN("CustomLR2021Wrapper: sending on SF%d (%d)", _nextTxSF, status);
+    if (status == RADIOLIB_ERR_NONE && RadioLibWrapper::startSendRaw(bytes, len)) return true;
+    _nextTxSF = 0;
+    restoreMainSF();
+    return false;
+  }
+
+  bool restoreMainSF() {
+    if (!_mainSF) return true;
+    auto r = (CustomLR2021 *)_radio;
+    int16_t status = RADIOLIB_ERR_UNKNOWN;
+    for (int i = 0; i < 3 && status != RADIOLIB_ERR_NONE; i++) {
+      r->standby();
+      status = r->setSpreadingFactor(_mainSF);
+    }
+    if (status != RADIOLIB_ERR_NONE) {
+      MESH_DEBUG_PRINTLN("CustomLR2021Wrapper: back to SF%d -> %d", _mainSF, status);
+      return false;              // startSendRaw() tries again
+    }
+    updatePreamble(_mainSF);
+    _mainSF = 0;
+    applySideDetectorConfig();   // the extra SFs are relative to the main one; also returns to receiving
     return true;
   }
 
@@ -86,6 +174,41 @@ public:
     ((CustomLR2021 *)_radio)->getLoRaRxHeaderInfo(NULL, &crc);
     return crc;
   }
+  // A packet that has arrived but was not read yet: a scan would erase it.
+  bool isReceiving() override {
+    return (getRadioState() & 16 /* STATE_INT_READY */) || RadioLibWrapper::isReceiving();
+  }
+
+  // The SF the next packet will be sent on, for the channel check. 0 = the main SF.
+  void setScanSF(uint8_t sf) { _scanSF = sf; }
+  const CadGuard& cadGuard() const { return _cad; }
+
+  // `cad`: is somebody sending on the SF of the next packet? See helpers/CadGuard.h.
+  // The side detectors are off meanwhile: while they are set, the chip needs the largest SF
+  // as the main one for CAD, but the smallest one for receiving (datasheet rev. 2.2, 9.3).
+  int16_t performChannelScan() override {
+    if (_mainSF && !restoreMainSF()) return RADIOLIB_CHANNEL_FREE;
+    auto r = (CustomLR2021 *)_radio;
+    const uint8_t main = getSpreadingFactor(), sf = _scanSF ? _scanSF : main;
+    const bool change = _numSideDet > 0 || sf != main;
+    int16_t status = RADIOLIB_ERR_NONE;
+    if (change) {
+      _mainSF = main;
+      r->standby();
+      status = r->setSpreadingFactor(sf);   // also switches the side detectors off
+    }
+    for (int i = 0; i < 2 && (status == RADIOLIB_ERR_NONE || status == RADIOLIB_LORA_DETECTED); i++) {
+      status = r->scanOnce(_cad.threshold(sf));   // "busy" is asked twice
+    }
+    if (change) restoreMainSF();
+    if (status != RADIOLIB_LORA_DETECTED && status != RADIOLIB_CHANNEL_FREE) {
+      MESH_DEBUG_PRINTLN("CustomLR2021Wrapper: channel scan -> %d", status);
+      return RADIOLIB_CHANNEL_FREE;         // no answer is no reason to stay silent
+    }
+    return _cad.hold(sf, status == RADIOLIB_LORA_DETECTED, millis(), getEstAirtimeOnSF(sf, MAX_TRANS_UNIT))
+        ? RADIOLIB_LORA_DETECTED : RADIOLIB_CHANNEL_FREE;
+  }
+
   bool isReceivingPacket() override {
     return ((CustomLR2021 *)_radio)->isReceiving();
   }
@@ -96,8 +219,56 @@ public:
     return rssi;
   }
 
+  bool tuning(Tuning& t) const override {
+    auto r = (CustomLR2021 *)_radio;
+    t = tuningOf(r->getFreqMHz(), r->getBandwidthKhz(), r->getSpreadingFactor());   // the main SF is the fastest one
+    return true;
+  }
+
+  bool peek(uint32_t first_hz, uint32_t step_hz, int n, int8_t* dbm, uint32_t settle_us) override {
+    auto r = (CustomLR2021 *)_radio;
+    const uint32_t home = (uint32_t)((double)r->getFreqMHz() * 1e6 + 0.5);
+    // The chip takes a new frequency only in standby; on the crystal, it is back at once.
+    auto tune = [&](uint32_t hz) {
+      int16_t status = r->standby(RADIOLIB_LR2021_STANDBY_XOSC, false);
+      if (status == RADIOLIB_ERR_NONE) status = r->setRfFrequency(hz);
+      if (hz == home && status == RADIOLIB_ERR_NONE) status = r->clearIrqState(RADIOLIB_LR2021_IRQ_ALL);
+      r->rfSwitchToRx();
+      if (status == RADIOLIB_ERR_NONE) status = r->setRx(RADIOLIB_LR2021_RX_TIMEOUT_INF);
+      return status == RADIOLIB_ERR_NONE;
+    };
+    // Until its filters have settled, about 1 ms, the chip reports -255 dBm.
+    auto level = [&]() {
+      float v = -255;
+      for (const uint32_t began = micros(); micros() - began < 4000; delayMicroseconds(50)) {
+        if (r->getRssiInst(&v) != RADIOLIB_ERR_NONE) return -255.0f;
+        if (v <= -200) continue;
+        delayMicroseconds(settle_us);
+        r->getRssiInst(&v);
+        break;
+      }
+      return v;
+    };
+    bool ok = true;
+    for (int i = 0; i < n && ok; i++) {
+      ok = tune(first_hz + (uint32_t)i * step_hz);
+      const float v = ok ? level() : -255.0f;
+      if (v <= -200) ok = false;
+      dbm[i] = toDbm(v);
+    }
+    if (!tune(home)) {
+      r->setFrequency(r->getFreqMHz());
+      RadioLibWrapper::idle();   // the next loop starts receiving anew
+      return false;
+    }
+    level();                     // the noise floor is measured from the same values
+    return ok;
+  }
+
   void onSendFinished() override {
     RadioLibWrapper::onSendFinished();
+    _nextTxSF = 0;
+    restoreMainSF();
     _radio->setPreambleLength(preambleLengthForSF(getSpreadingFactor())); // overcomes weird issues with small and big pkts
   }
 
@@ -122,4 +293,11 @@ public:
     LR2021LoRaSideDetector_t _sideDet[3];
     size_t _numSideDet = 0;
 
+
+  private:
+  uint8_t _rxSF = 0;       // of the last received packet
+  uint8_t _nextTxSF = 0;   // SF for the next transmission only, 0 = main
+  uint8_t _mainSF = 0;     // set while a transmission or a channel scan on another SF is running
+  uint8_t _scanSF = 0;     // SF for the next channel scan, 0 = main
+  CadGuard _cad;
 };

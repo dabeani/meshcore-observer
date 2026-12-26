@@ -101,6 +101,21 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 See [MQTT_IMPLEMENTATION.md](../MQTT_IMPLEMENTATION.md#firmware-updates-ota) for replies and channel-switch rules.
 
+### Web config portal (observer builds)
+
+- `start webconfig`: serve the config portal on the node's LAN IP (admin password login). On
+  ESP32 with no WiFi configured it raises the `MeshCore-Setup-XXXX` setup hotspot instead.
+- `start webconfig ap`: force the setup hotspot (ESP32 only).
+- `stop webconfig`: stop the portal.
+- `get webconfig.autostart` / `set webconfig.autostart <state>`: start the portal by itself at
+  every boot as soon as the network is up. `state` is `on`/`1` or `off`/`0`. Default `on`
+  (a build ships it off with `-D WEBCONFIG_AUTOSTART_DEFAULT=0`). The same switch is
+  on the portal's WiFi/Network tab.
+
+On ESP32 the portal's **Firmware** card uploads a `firmware.bin` and installs it (see
+[MQTT_IMPLEMENTATION.md](../MQTT_IMPLEMENTATION.md#firmware-updates-ota)). The RAK4631
+Ethernet build serves the same portal in LAN mode, without the setup hotspot or firmware upload.
+
 ---
 
 ### Erase/Factory Reset
@@ -336,6 +351,23 @@ Refer to the node's manual for the correct settings to use.
 **Default:** `on`
 
 **Temporary Note:** If you upgraded from an older version to 1.14.1 without erasing flash, this setting is `off` because of [#2118](https://github.com/meshcore-dev/MeshCore/issues/2118)
+
+---
+
+#### View or change the extra receive spreading factors (repeater, LR2021 radios only)
+Each spreading factor is a mesh of its own. A packet is repeated only on the SF it arrived on, never on another, and answers go out on the SF of the request. The node's own adverts are sent on all of them; anything else it starts by itself goes out on the main SF.
+
+**Usage:**
+- `get extra.sf`
+- `set extra.sf <sf>[,<sf>[,<sf>]]`
+- `set extra.sf off`
+
+**Parameters:**
+- `sf`: Extra spreading factor to receive next to the main one. Must be higher than the main SF, by 4 at most. Up to 3 values, or 1 when the main SF is 10 or higher.
+
+**Default:** none
+
+**Note:** The values are saved and applied again at boot. `off` needs a reboot to take effect.
 
 ---
 
@@ -723,6 +755,16 @@ Refer to the node's manual for the correct settings to use.
 
 **Default:** `off`
 
+**LR2021 radios:** the scan listens on the spreading factor the next packet is sent on, also with `extra.sf` set. "Busy" has to be confirmed by a second scan. One wait lasts at most as long as the longest possible packet on that SF; if it had to be cut off, the scan becomes less sensitive for this SF, and more sensitive again while the channel is found free. A packet that is being received, on any SF, always holds the transmission back, whether `cad` is on or off.
+
+---
+
+#### View what the channel check found (repeater, Multi SF builds only)
+**Usage:**
+- `get cad.stats`
+
+**Output, per SF since boot:** the number of checks, how many found the channel busy, how many waits were cut off, and by how many steps the sensitivity is reduced at the moment (0 to 8). For example `SF7: 120 checks, 14 busy, 1 cut off, +2; SF8: 98 checks, 9 busy, 0 cut off, +0`. Checks are made only while `cad` is on and a packet waits to be sent.
+
 ---
 
 #### View or change the AGC Reset Interval
@@ -779,6 +821,28 @@ countdown. Tap the panel or press the USER button to wake or blank it by hand.
 **Note:** Observer builds with a display only, for a board mounted the other way up. This is
 persisted config, so it survives a firmware update - a node that looks upside down after an
 update may simply still be carrying `display.flip 1`. The boot log reports the current state.
+
+---
+
+#### Status LED, screen mode and Home Assistant access
+**Usage:**
+- `get led` / `set led <mode>`: when the blue user LED lights up
+- `get led.flash` / `set led.flash <length>`
+- `get display.mode` / `set display.mode <mode>`
+- `get display.brightness` / `set display.brightness <percent>`
+- `get ha.key` / `set ha.key new` / `set ha.key off`
+
+**Parameters:**
+- `led`: `off`, `tx`, `rx`, `activity` (both), `heartbeat` (every 5 seconds) or `problem` (network or an MQTT server is down)
+- `led.flash`: `normal` or `short`. Short flashes look dimmer; the LED itself can only be on or off
+- `display.mode`: `auto` (follows `display.timeout`), `on` (always) or `off` (until the button is pressed)
+- `display.brightness`: `1-100`
+- `ha.key`: `new` makes a key and shows it once, in the web portal's CLI or over USB only; `off` ends the access
+
+**Default:** `led off`, `led.flash normal`, `display.mode auto`, `display.brightness 100`, no key
+
+**Note:** Builds with `WITH_HOME_ASSISTANT` (Wio-LR2021 Dev Kit MQTT observer). The changes apply at
+once. For the setup in Home Assistant see `homeassistant/README.md`.
 
 ---
 

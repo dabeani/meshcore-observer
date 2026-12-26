@@ -1,0 +1,313 @@
+#ifdef WITH_STATISTICS
+
+#include "StatisticsService.h"
+#include "WebConfigServer.h"
+#include "StatisticsUi.h"
+
+#include <Arduino.h>
+#include <ESPAsyncWebServer.h>
+#include <esp_heap_caps.h>
+#include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <helpers/AdvertDataHelpers.h>
+#include <helpers/CommonCLI.h>
+#include <helpers/NodeStatisticsV3.h>
+#include <memory>
+#include <new>
+
+namespace StatisticsService {
+
+using namespace NodeStatistics;
+
+static const uint32_t SAVE_INTERVAL_MS = 60UL * 60UL * 1000UL;
+static const uint32_t SAVE_PIECE_GAP_MS = 40;   // lets the radio and WiFi run between flash writes
+static const size_t SAVE_PIECE = 1024;
+// Two files written in turn: a power cut while saving leaves the previous one.
+static const char* const FILES[2] = {"/stats_a.bin", "/stats_b.bin"};
+
+static Collector* s_c = NULL;
+static SemaphoreHandle_t s_mux = NULL;
+static FILESYSTEM* s_fs = NULL;
+
+static TaskHandle_t s_loop_task = NULL;
+static volatile bool s_save_asked = false;
+static uint32_t s_file_number = 0;       // of the newest file; its parity picks FILES[]
+static uint32_t s_last_save = 0, s_last_piece = 0, s_last_sample = 0;
+static bool s_sampled = false;
+static uint32_t s_tx_air = 0;
+static uint32_t s_now = 0, s_now_ms = 0; // the mesh clock (maybe an external RTC), for the web task
+
+static FileWriter* s_out = NULL;         // save in progress
+static File s_out_file;
+
+struct Lock {
+  Lock() { xSemaphoreTake(s_mux, portMAX_DELAY); }
+  ~Lock() { xSemaphoreGive(s_mux); }
+};
+
+static void noteTime(uint32_t now) { s_now = now; s_now_ms = millis(); }
+
+static void* allocate(size_t n) {
+#ifdef STATISTICS_COMPACT
+  return malloc(n);
+#else
+  return heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+#endif
+}
+
+struct FileInput {
+  File f;
+  bool read(void* to, size_t n) { return f.read((uint8_t*)to, n) == n; }
+};
+
+static bool readFrom(int i, uint32_t* number, Collector* into) {
+  if (!s_fs->exists(FILES[i])) return false;
+  FileInput in{s_fs->open(FILES[i], "r")};
+  if (!in.f) return false;
+  bool ok = NodeStatistics::readFile(in, number, into);
+  in.f.close();
+  return ok;
+}
+
+#ifndef STATISTICS_COMPACT
+// A file of version 3, if there is one; into may be NULL.
+static bool readV3(int i, uint32_t* number, Collector* into) {
+  if (!s_fs->exists(FILES[i])) return false;
+  FileInput in{s_fs->open(FILES[i], "r")};
+  NodeStatisticsV3::FileHeader h;
+  if (!in.f || !in.read(&h, sizeof(h)) || !NodeStatisticsV3::valid(h)) { if (in.f) in.f.close(); return false; }
+  NodeStatisticsV3::Data* old = (NodeStatisticsV3::Data*)allocate(sizeof(NodeStatisticsV3::Data));
+  bool ok = old && in.read(old, sizeof(*old)) && NodeStatisticsV3::valid(h, *old);
+  in.f.close();
+  if (ok) *number = h.number;
+  if (ok && into) NodeStatisticsV3::convert(*old, *into);
+  free(old);
+  return ok;
+}
+#else
+static bool readV3(int, uint32_t*, Collector*) { return false; }
+#endif
+
+// Loads the newest intact file.
+static bool load(Collector* c, bool (*read)(int, uint32_t*, Collector*)) {
+  uint32_t n[2] = {0, 0};
+  bool ok[2];
+  for (int i = 0; i < 2; i++) ok[i] = read(i, &n[i], NULL);
+  if (!ok[0] && !ok[1]) return false;
+  const int i = ok[1] && (!ok[0] || n[1] > n[0]);
+  if (!read(i, &s_file_number, c)) { c->clear(); return false; }
+  return true;
+}
+
+// Runs inside every esp_restart(): CLI and mesh `reboot`, portal, OTA, self-heal.
+// Only in the main loop's task: others (the upload's timer) lack the stack for
+// flash writes, and could collide with a save in progress; see requestSave().
+static void onShutdown() {
+  if (xTaskGetCurrentTaskHandle() == s_loop_task) saveNow();
+}
+
+bool begin(FILESYSTEM* fs, const uint8_t* pub_key) {
+  if (s_c) return true;
+#ifndef STATISTICS_COMPACT
+  if (!psramFound()) { Serial.println("Statistics: off, needs PSRAM (or STATISTICS_COMPACT)"); return false; }
+#endif
+  Collector* c = (Collector*)allocate(sizeof(Collector));
+  s_mux = xSemaphoreCreateMutex();
+  if (!c || !s_mux) { free(c); Serial.println("Statistics: off, no memory"); return false; }
+  c->clear();
+  s_fs = fs;
+  const bool loaded = load(c, readFrom) || load(c, readV3);
+  memcpy(c->self, pub_key, sizeof(c->self));
+  s_last_save = millis();
+  s_loop_task = xTaskGetCurrentTaskHandle();
+  s_c = c;
+  if (esp_register_shutdown_handler(onShutdown) != ESP_OK) Serial.println("Statistics: not saved on reboot");
+  Serial.printf("Statistics: %s, %u KB\n", loaded ? "loaded" : "started empty", (unsigned)(sizeof(Collector) / 1024));
+  return true;
+}
+
+bool available() { return s_c != NULL; }
+
+static void onPacket(uint32_t now, const mesh::Packet* pkt, int len, int rssi, uint8_t sf, uint32_t air_ms, bool tx) {
+  if (!s_c) return;
+  Packet p;
+  p.tx = tx; p.type = pkt->getPayloadType(); p.flood = pkt->isRouteFlood();
+  p.hash_size = pkt->getPathHashSize(); p.hops = pkt->getPathHashCount(); p.path = pkt->path;
+  p.payload = pkt->payload; p.payload_len = pkt->payload_len;
+  p.len = (uint16_t)len; p.snr4 = tx ? 0 : pkt->_snr; p.rssi = tx ? 0 : (int16_t)rssi; p.sf = sf; p.air_ms = air_ms; p.ms = millis();
+  Lock lock;
+  noteTime(now);
+  s_c->onPacket(now, p);
+}
+
+void onRx(uint32_t now, const mesh::Packet* pkt, int len, int rssi, uint8_t sf, uint32_t air_ms) { onPacket(now, pkt, len, rssi, sf, air_ms, false); }
+void onTx(uint32_t now, const mesh::Packet* pkt, int len, uint8_t sf) { onPacket(now, pkt, len, 0, sf, 0, true); }
+void onTxFail() { if (s_c) { Lock lock; s_c->onTxFail(); } }
+void onDecision(uint32_t now, Decision why) { if (s_c) { Lock lock; s_c->onDecision(now, why); } }
+
+void onAdvert(uint32_t now, const mesh::Packet* pkt, const mesh::Identity& id,
+              const uint8_t* app_data, size_t app_data_len, bool shared) {
+  if (!s_c) return;
+  AdvertDataParser a(app_data, app_data_len);
+  if (!a.isValid()) return;
+  Lock lock;
+  s_c->onAdvert(now, id.pub_key, a.getType(), a.hasName() ? a.getName() : "", a.hasLatLon(),
+                a.hasLatLon() ? a.getIntLat() : 0, a.hasLatLon() ? a.getIntLon() : 0,
+                pkt->isRouteFlood() ? pkt->getPathHashCount() : 0, shared, pkt->payload, pkt->payload_len);
+}
+
+bool sampleDue() { return s_c && (!s_sampled || (uint32_t)(millis() - s_last_sample) >= 60000UL); }
+
+// Settings of NodePrefs in the order of NodeStatistics::Setting.
+static void settingsOf(const NodePrefs& p, int16_t* v) {
+  const float tuning[2] = {p.freq, p.bw};
+  v[TX_DELAY] = (int16_t)(p.tx_delay_factor * 100 + 0.5f); v[RX_DELAY] = (int16_t)(p.rx_delay_base * 100 + 0.5f);
+  v[CAD] = p.cad_enabled != 0; v[INT_THRESH] = p.interference_threshold; v[TX_POWER] = p.tx_power_dbm; v[RX_GAIN] = p.rx_boosted_gain != 0;
+  uint32_t h = fnv(&p.sf, 1, fnv((const uint8_t*)tuning, sizeof(tuning)));
+#ifdef WITH_MULTI_SF
+  h = fnv(p.extra_sf, sizeof(p.extra_sf), h);
+#endif
+  v[TUNING] = (int16_t)h;
+}
+
+void onSample(uint32_t now, int noise, uint16_t batt_mv, uint32_t tx_air_total, const NodePrefs& prefs) {
+  if (!s_c) return;
+  Sample v;
+  v.noise = (int16_t)noise; v.batt_mv = batt_mv; v.heap_kb = (uint16_t)(ESP.getFreeHeap() / 1024);
+  // The total can be reset by the operator (clear stats).
+  v.tx_air_ms = tx_air_total >= s_tx_air ? tx_air_total - s_tx_air : tx_air_total;
+  s_tx_air = tx_air_total;
+  s_last_sample = millis(); s_sampled = true;
+  Lock lock;
+  noteTime(now);
+  int16_t set[kSettings];
+  settingsOf(prefs, set);
+  s_c->onSample(now, v);
+  s_c->onSettings(now, set);
+}
+
+// ---- saving ----
+
+static void endSave(bool ok) {
+  if (s_out_file) s_out_file.close();
+  delete s_out; s_out = NULL;
+  if (ok) s_file_number++;
+  else Serial.println("Statistics: save failed");
+}
+
+static bool beginSave() {
+  s_last_save = millis();
+  { Lock lock; s_out = new (std::nothrow) FileWriter(*s_c, s_file_number + 1); }
+  if (!s_out) return false;
+  s_out_file = s_fs->open(FILES[(s_file_number + 1) & 1], "w", true);
+  if (!s_out_file) { endSave(false); return false; }
+  return true;
+}
+
+static void savePiece() {
+  uint8_t piece[SAVE_PIECE];
+  size_t n;
+  bool stale;
+  { Lock lock; n = s_out->read(*s_c, piece, sizeof(piece)); stale = s_out->stale(*s_c); }
+  if (stale) {                           // start again; the other file is still intact
+    s_out_file.close();
+    delete s_out; s_out = NULL;
+    beginSave();
+    return;
+  }
+  if (!n) { endSave(true); return; }
+  if (s_out_file.write(piece, n) != n) endSave(false);
+}
+
+void loop() {
+  if (!s_c) return;
+  if (s_save_asked) {
+    s_save_asked = false;
+    saveNow();
+    return;
+  }
+  uint32_t ms = millis();
+  if (s_out) {
+    if ((uint32_t)(ms - s_last_piece) < SAVE_PIECE_GAP_MS) return;
+    savePiece();
+    s_last_piece = millis();
+  } else if ((uint32_t)(ms - s_last_save) >= SAVE_INTERVAL_MS) {
+    beginSave();
+  }
+}
+
+void saveNow() {
+  if (!s_c) return;
+  if (!s_out && !beginSave()) return;
+  while (s_out) savePiece();
+}
+
+void requestSave() { s_save_asked = true; }
+
+// ---- web ----
+
+static uint32_t timeNow() { Lock lock; return s_now + (millis() - s_now_ms) / 1000; }
+
+Reply::Reply(const char* part, uint32_t since) : _reader(new (std::nothrow) JsonReader(partOf(part), timeNow(), since)) {}
+
+size_t Reply::read(uint8_t* out, size_t max) { return _reader->read<Lock>(*s_c, (char*)out, max); }
+
+}  // namespace StatisticsService
+
+// ---- WebConfigServer routes (registered in WebConfigServer.cpp) ----
+
+void WebConfigServer::handleStatistics(AsyncWebServerRequest* req) {
+  if (_mode == MODE_OFF) { req->send(503); return; }
+  if (!checkAuth(req)) { req->send(401, "application/json", "{\"error\":\"auth\"}"); return; }
+  if (!StatisticsService::available()) { req->send(503, "application/json", "{\"error\":\"statistics not available\"}"); return; }
+  if (req->hasParam("part") && req->getParam("part")->value() == "setup") {   // settings that /api/config lacks; never a password itself
+    char text[320];
+    NodeStatistics::Writer w(text, sizeof(text) - 1);
+    {
+      using namespace NodeStatistics;
+      xSemaphoreTake(_mux, portMAX_DELAY);
+      w.put("{\"password\":", ratePassword(_prefs->password), ",\"guest\":", _prefs->guest_password[0] ? ratePassword(_prefs->guest_password) : -1,
+            ",\"owner\":", (int)(_prefs->owner_info[0] != 0), ",\"direct_txdelay\":", Fix{(int64_t)(_prefs->direct_tx_delay_factor * 100 + 0.5f), 100, 2},
+            ",\"int_thresh\":", _prefs->interference_threshold, ",\"agc\":", _prefs->agc_reset_interval * 4,
+            ",\"hash_mode\":", _prefs->path_hash_mode, ",\"multi_acks\":", _prefs->multi_acks, ",\"powersaving\":", _prefs->powersaving_enabled,
+            ",\"watchdog\":", _obs->radio_watchdog_minutes, ",\"alerts\":", _obs->alert_enabled, "}");
+      xSemaphoreGive(_mux);
+    }
+    text[w.size()] = 0;
+    req->send(200, "application/json", text);
+    return;
+  }
+  uint32_t since = req->hasParam("since") ? strtoul(req->getParam("since")->value().c_str(), NULL, 10) : 0;
+  auto reply = std::make_shared<StatisticsService::Reply>(req->hasParam("part") ? req->getParam("part")->value().c_str() : "live", since);
+  if (!reply->ok()) { req->send(503, "application/json", "{\"error\":\"no memory\"}"); return; }
+  AsyncWebServerResponse* res = req->beginChunkedResponse("application/json",
+      [reply](uint8_t* out, size_t max, size_t) -> size_t { return reply->read(out, max); });
+  req->send(res);
+}
+
+// The script of the tab, or with ?lang=de one of its translations.
+void WebConfigServer::handleStatisticsUi(AsyncWebServerRequest* req) {
+  if (_mode == MODE_OFF) { req->send(503); return; }
+  const uint8_t* gz = STATISTICS_UI_GZ;
+  uint32_t len = STATISTICS_UI_GZ_LEN;
+  const char* etag = STATISTICS_UI_ETAG;
+  const bool lang = req->hasParam("lang");
+  if (lang) {
+    gz = NULL;
+    for (const StatisticsUiLang& l : STATISTICS_UI_LANGS)
+      if (req->getParam("lang")->value() == l.id) { gz = l.gz; len = l.len; etag = l.etag; }
+    if (!gz) { req->send(404); return; }
+  }
+  if (req->hasHeader("If-None-Match") && req->getHeader("If-None-Match")->value() == etag) {
+    req->send(304);
+    return;
+  }
+  AsyncWebServerResponse* res = req->beginResponse(200, lang ? "application/json" : "text/javascript", gz, len);
+  res->addHeader("Content-Encoding", "gzip");
+  res->addHeader("Cache-Control", "no-cache");
+  res->addHeader("ETag", etag);
+  req->send(res);
+}
+
+#endif  // WITH_STATISTICS

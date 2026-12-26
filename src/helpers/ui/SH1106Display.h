@@ -33,6 +33,7 @@ public:
   bool isOn() override { return _initialized && _isOn; }
   void turnOn() override;
   void turnOff() override;
+  void setBrightness(uint8_t percent) override { if (_initialized) display.setContrast((uint16_t)percent * 255 / 100); }
   void clear() override;
   void startFrame(ColorVal bkg = UIColor::window_bkg) override;
   void setTextSize(int sz) override;

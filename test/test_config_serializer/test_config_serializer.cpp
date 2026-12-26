@@ -472,6 +472,25 @@ TEST(NodePrefs, OtaChannelDefaultsToNative) {
     EXPECT_EQ(0, prefs.ota_channel);  // 0 == native
 }
 
+TEST(NodePrefs, ExtraSfRoundTripsAndDefaultsToNone) {
+    NodePrefs saved;
+    for (uint8_t sf : saved.extra_sf) EXPECT_EQ(0, sf);
+    saved.extra_sf[0] = 9;
+    saved.extra_sf[1] = 12;
+
+    MockPrintStream output;
+    ASSERT_TRUE(saved.saveSerial(output));
+    std::string serialised(reinterpret_cast<const char*>(output.getBytes()), output.getLength());
+
+    MockInputStream input(serialised.c_str());
+    NodePrefs loaded;
+    ASSERT_TRUE(loaded.loadSerial(input)) << serialised;
+    EXPECT_EQ(9, loaded.extra_sf[0]);
+    EXPECT_EQ(12, loaded.extra_sf[1]);
+    EXPECT_EQ(0, loaded.extra_sf[2]);
+    EXPECT_EQ(0, loaded.extra_sf[3]);
+}
+
 TEST(NodePrefs, OtaChannelRoundTrip) {
     NodePrefs saved;
     saved.ota_channel = 2;  // dev

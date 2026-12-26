@@ -158,6 +158,7 @@ Commands work over serial and over a remote admin login unless marked *serial on
 | `get/set mqttN.audience <aud>` | Switches a `custom` slot to JWT auth; bare `set` clears it |
 | `get/set mqttN.iata <code>` | Region code for this slot's topics; bare `set` clears it back to `mqtt.iata` |
 | `get/set mqttN.filter <all\|none\|list>` | Packet types sent to this slot |
+| `get/set mqttN.sf <all\|list>` | Spreading factors sent to this slot (Multi SF builds) |
 | `get/set mqttN.neighbors auto\|on\|off` | Neighbor snapshots for this slot; `auto` follows `mqtt.neighbors` (neighbors builds) |
 | `get mqttN.diag` | Last connection error and timing for the slot |
 
@@ -196,6 +197,29 @@ set mqtt1.filter                  # back to all
 **Rolling back:** builds from the release that added filters onward ignore filters they
 don't know about. Older builds reject the longer settings file and fall back to defaults,
 losing WiFi and broker settings. Set every slot back to `all` before rolling back that far.
+
+#### Spreading factors per slot (Multi SF)
+
+Builds with `WITH_MULTI_SF` (LR2021 boards) receive up to three extra spreading
+factors besides the main one (`set extra.sf 9,10`). Each slot chooses which of
+them it publishes:
+
+```
+set mqtt1.sf all      # every SF this node receives (default)
+set mqtt2.sf 8        # one SF
+set mqtt3.sf 9,10     # a selection
+```
+
+The change applies at once. Packets this node transmits count as
+the SF they were sent on. Repeats stay on the SF they arrived on.
+Status and neighbors are always sent, and the packet filter still applies on top.
+In the portal: **Radio → Multi SF** and **MQTT → Spreading factors**.
+
+Other nodes may carry packets from one SF to another ("bridges"). This node does not, and
+bridges do not disturb it: every SF has a duplicate filter of its own
+(`MultiSFMeshTables.h`), so a packet is repeated at most once on each SF it arrives on,
+however often a bridge sends it back. `cad` checks the SF the next packet goes out on
+(`CadGuard.h`; `get cad.stats` shows what it found).
 
 #### MeshRank
 
@@ -362,6 +386,26 @@ settings or lacks a transport the node uses (Ethernet). The reply says
 `channel switch refused ... cable flash`. If [fault alerts](ALERTS.md) are on, the node
 also announces the start of an update and any abort on the alert channel.
 
+**Upload from the web portal (ESP32).** Logged in to the LAN portal, open the
+WiFi tab, then **Firmware**, choose the build's plain `firmware.bin` (not the
+`-merged.bin`) and press **Upload & install**. The node writes it into the
+inactive OTA slot while it keeps running, checks it, and reboots into it. If
+anything fails, the running firmware stays. The upload is refused outright if
+the file is not an ESP32 app image for this chip, is a merged image, or is
+larger than the OTA slot. It asks you to confirm first when the image:
+
+- is built for a different board (each build carries `ota-variant:<variants dir>`),
+- carries no observer build tags (stock MeshCore, or an observer build from before
+  this feature), so its board can't be checked, or
+- is older than this node's settings format or drops Ethernet support, so its
+  settings may be reset.
+
+The upload is not offered on the setup AP, which has no login. It is also not
+offered on the RAK4631 Ethernet build. That board has no room for a second image:
+the app area is 796 KB, the image is about 680 KB, and the board has no external
+flash. Its bootloader only takes updates over USB (UF2) or Bluetooth DFU
+(`start ota`).
+
 ### Web Configuration Portal
 
 The portal configures WiFi, radio, MQTT slots, and filters from a browser. It is off by
@@ -372,6 +416,7 @@ default on a configured node.
 | `start webconfig` | Serve the portal on the node's LAN IP (admin password required). With no WiFi configured it raises the setup AP instead |
 | `start webconfig ap` | Force the setup AP. Run `set bridge.enabled off` first when the bridge is on WiFi |
 | `stop webconfig` | Stop the portal |
+| `set webconfig.autostart on\|off` | Start the portal on the LAN at every boot, as soon as the network is up (default `on`; set `off` to start it only on `start webconfig`). Also a toggle on the portal's WiFi/Network tab under **Web portal**. `stop webconfig` still stops it until the next reboot |
 
 **Setup AP.** A node with no WiFi configured starts an open AP named
 `MeshCore-Setup-XXXX` with a captive portal at `http://192.168.4.1/`. The display shows
@@ -390,6 +435,68 @@ admin password.
 WiFi saves and reboots; find the node's new IP on your router. If the portal is
 unreachable, the serial CLI always works.
 
+#### Statistics tab
+
+Builds with `WITH_STATISTICS` add a **Statistics** tab to the portal,
+behind the same login. **Overview** rates the mesh as seen from this node and says in
+sentences what stands out; every line leads to the view behind it:
+
+| View | Answers |
+|------|---------|
+| Improve | What you could change to make the repeater safer or more useful, and why |
+| Live, Map | What arrives right now, and who is where |
+| Replay | How one packet spread: every copy heard, with its arrival time and relays |
+| Network | Who passes packets to whom, which relays you depend on, which links get better or worse, who carries packets from one SF to another |
+| My repeater | How often you were the first to repeat a packet, and how often others carried it on |
+| Airtime | Which packet types and relays use the channel, who sends adverts too often, whose clock is wrong |
+| Traffic, Radio | When it is busy, signal quality, noise, range by direction |
+| Spectrum | Who else sends around your channel or in the whole band, as a live waterfall |
+| Nodes, Device | Every node heard; power, memory and MQTT servers |
+
+Everything received is
+counted per spreading factor; "All SFs together" is the sum, and a filter shows one.
+
+- Kept: 300 nodes, 24 h in 5-minute steps, 7 days in hours, an average week, 7 daily
+  signal averages per relay. The last 64 flood packets for Replay are not saved. When the node list is
+  full, the node not heard for the longest time is replaced.
+- Saved to flash once an hour and before every orderly reboot (portal, CLI, update). A
+  power cut or crash loses at most the last hour.
+- "Carried on" counts only what this node can hear itself, so the real number is higher.
+- Who carries packets between SFs is worked out from their paths and is a best guess.
+- **Improve** compares the settings with what was counted, for example how many packets
+  were not repeated and why. Every suggestion names its evidence and what speaks against
+  it. "Apply this" asks once more, runs the shown `set` command and offers to undo it.
+- **Improve, timing** (`txdelay`, `rxdelay`, `direct.txdelay`, `cad`): judged per SF, only
+  by the packets repeated since the last change. The time between hearing a packet and
+  sending it is compared with the longest pause the settings can cause. When it is longer
+  and `cad` is on, switching `cad` off is suggested: hardware CAD can hold packets back
+  for about 4 s, which is why MeshCore leaves it off
+  ([1.17.0](https://blog.meshcore.io/2026/08/09/release-1-17-0),
+  [#3121](https://github.com/meshcore-dev/MeshCore/pull/3121)). The common tables "more
+  neighbours, longer `txdelay`" are not used: no measurements support them, and in
+  simulations longer pauses brought more confirmations back but fewer messages through
+  ([#2337](https://github.com/meshcore-dev/MeshCore/pull/2337)). `rxdelay` only delays a
+  repeat, it never saves one.
+- **Did it help?** The node keeps its repeat counters as they were when one of the
+  settings `txdelay`, `rxdelay`, `cad`, `int.thresh`, `tx` or `radio.rxgain` changes, from
+  the portal, the CLI or over the mesh (the last 8 changes, saved). Improve compares
+  before and after per SF. "Better" and "worse" need 50 repeated packets and a difference
+  of two standard errors, or of a quarter in the time to pass on.
+- **Spectrum** measures the signal level on one frequency after the other between
+  packets: 33 frequencies within 8 bandwidths around the own channel, or the whole band.
+  The radio leaves its channel for at most a quarter of a packet's preamble at a time and
+  only while no packet arrives. It runs only while somebody has the view open. Radios:
+  LR2021 and SX1262.
+- The map images come from openstreetmap.org and are loaded by your browser, so that
+  server sees which area you view. Without internet the map becomes a radar view.
+- The tab speaks English, German, Slovak and Hungarian. It follows the browser's language;
+  the choice at the top right is kept in that browser. The rest of the portal is English.
+  To change a translation, edit `webui/lang/*.json`: the key is the English text, `|`
+  separates plural forms. `python3 scripts/generate_statistics_ui.py --check` finds
+  missing texts, and a build stops on them.
+- Relays appear in packets only as the first bytes of their key, so a relay can
+  match several known nodes; the page says so.
+
 ### Display
 
 Observer builds with a screen:
@@ -400,6 +507,17 @@ Observer builds with a screen:
 | `get/set display.flip on\|off` | Rotate 180 degrees. Survives updates, so check it if a screen looks upside down | off |
 
 Tap the panel or press USER to wake or blank the screen.
+
+### Home Assistant without MQTT, LED and screen
+
+Builds with `WITH_HOME_ASSISTANT` (Wio-LR2021 Dev Kit observer) serve their statistics directly to Home
+Assistant: `GET /api/home?part=state|live|nodes|history` and `POST /api/home?set=NAME&value=V`, with the
+header `Authorization: Bearer KEY`. The key comes from `set ha.key new` or the portal's *Smart home* view.
+It opens only this route: reading, the LED and the screen. While there is a key, the node announces itself
+over mDNS as `_meshcore-http._tcp`. The route belongs to the web portal, so `webconfig.autostart` should be on.
+
+The integration is in `homeassistant/`, commands are in `docs/cli_commands.md`, and an overview of the code is at the
+top of `src/helpers/HomeSettings.h`.
 
 ### Radio Watchdog
 
@@ -629,6 +747,55 @@ pio run -e heltec_v4_repeater_observer_mqtt
 The LilyGo T-LoRa V2.1-1.6 observer envs are parked (trailing `_` in the env name)
 because the image no longer fits its 4 MB flash.
 
+### RAK4631 + RAK13800 Ethernet (nRF52)
+
+```bash
+pio run -e RAK_4631_repeater_ethernet_observer_mqtt
+```
+
+This env runs the observer over the RAK13800 (W5100S) module. It uses the same observer
+CLI, `/mqtt.json` storage, topics, JSON payloads, packet filters and fault alerts as the
+ESP32 builds. The nRF52 bridge (`src/helpers/bridges/MQTTEthernetBridge.*`) has no TLS
+stack, so it speaks plain `mqtt://` only. Every `wss://`/`mqtts://` preset (LetsMesh,
+MeshMapper, ...) shows `no-tls` in `get mqtt.status` and never connects. Slot 1 defaults
+to `custom`:
+
+```
+set mqtt1.server 192.168.1.10      (host, IP, or mqtt://host:port)
+set mqtt1.port 1883
+set mqtt1.username <user>          (optional)
+set mqtt1.password <pass>          (optional)
+set mqtt.iata VIE                  (needed for the default meshcore/{iata}/... topics)
+get mqtt.status                    -> "> msgs: on, eth: up, 1: custom (ok), q:0"
+get mqtt1.diag                     -> host, uptime, last error, next retry
+get link.status  (or get eth.link) -> Ethernet link, IP and uptime
+```
+
+How it differs from the ESP32 bridge:
+
+- It runs from the main loop. A broker connect attempt can block the loop for a few
+  seconds, then backs off from 5 s up to 5 min.
+- NTP runs over the Ethernet link and sets the node clock. As on ESP32, no broker
+  connects before the first NTP sync (`get mqtt.status` shows `ntp: wait`; check with
+  `get mqtt.ntp.diag`).
+- Status messages and the packet queue behave as on ESP32; `internal_heap` reports the
+  free nRF52 heap. The `alert.wifi` timer, `wifi.status` and `link.*` report the
+  Ethernet link.
+- Neighbors publication is on with the full `MAX_NEIGHBOURS` table. The snapshot is
+  streamed to the broker, so the MQTT packet buffer does not limit it.
+- The web config portal is the same page and API as on ESP32, served over the W5100S
+  in LAN mode only: there is no setup AP or WiFi scan, and the WiFi settings card is
+  hidden. A node that has not finished onboarding opens it at first boot with a
+  one-time login code (serial and display), as the ThinkNode M7 does on Ethernet.
+  Every response closes its connection to free the socket, and the portal always
+  leaves one socket free for DNS, NTP and MQTT reconnects. So while a telnet
+  session and an MQTT broker are both connected, the portal doesn't accept
+  connections; close the telnet session to use it.
+- Pull-OTA (`ota check`/`ota update`) is ESP32-only.
+- The W5100S has four sockets, shared with the telnet CLI, DHCP, DNS and NTP, so only
+  one broker is active at a time. `-D MQTT_ETH_MAX_ACTIVE_SLOTS=2` allows two, but then
+  DNS and NTP fail while a telnet session is open.
+
 ### Partition Table Changes
 
 Some observer builds use a different partition table than the board's other MeshCore
@@ -674,6 +841,10 @@ node that already has `/mqtt.json`.
 | `MQTT_DEFAULT_IATA` | blank |
 | `MQTT_DEFAULT_TIMEZONE` | blank |
 | `MQTT_DEFAULT_TIMEZONE_OFFSET` | `0` |
+| `WEBCONFIG_AUTOSTART_DEFAULT` | `1` (web portal starts at boot); `0` ships it off. Per node: `webconfig.autostart` |
+| `WITH_MULTI_SF` | `mqttN.sf` and the portal's Multi SF settings; LR2021 radios only |
+| `WITH_STATISTICS` | The portal's Statistics tab; about 140 KB of PSRAM. Without PSRAM also set `STATISTICS_COMPACT=1`: shorter lists (100 nodes instead of 300), about 45 KB of internal RAM. Also add `pre:scripts/generate_statistics_ui.py` to `extra_scripts` and `+<helpers/esp32/StatisticsService.cpp>` and `+<helpers/esp32/SpectrumService.cpp>` to `build_src_filter` (see `variants/wio_lr2021_devkit`) |
+| `MQTT_DEFAULT_SLOT1_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` | unset; seeds a `custom` slot 1 (e.g. own broker) |
 
 ```ini
 build_flags =

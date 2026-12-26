@@ -238,7 +238,7 @@ void Dispatcher::checkRecv() {
         if (tryParsePacket(pkt, raw, len)) {
           pkt->_snr = _radio->getLastSNR() * 4.0f;
           score = _radio->packetScore(_radio->getLastSNR(), len);
-          air_time = _radio->getEstAirtimeFor(len);
+          air_time = _radio->getRxAirtimeFor(len);
           rx_air_time += air_time;
         } else {
           _mgr->free(pkt);  // put back into pool
@@ -292,7 +292,9 @@ void Dispatcher::checkRecv() {
 }
 
 void Dispatcher::processRecvPacket(Packet* pkt) {
+  _reply_sf = pkt->_sf;
   DispatcherAction action = onRecvPacket(pkt);
+  _reply_sf = 0;
   if (action == ACTION_RELEASE) {
     _mgr->free(pkt);
   } else if (action == ACTION_MANUAL_HOLD) {
@@ -319,6 +321,7 @@ void Dispatcher::checkSend() {
   }
   
   if (!millisHasNowPassed(next_tx_time)) return;
+  beforeChannelCheck(_mgr->peekNextOutbound(_ms->getMillis()));
   if (_radio->isReceiving()) {
     if (cad_busy_start == 0) {
       cad_busy_start = _ms->getMillis();   // record when CAD busy state started
@@ -357,6 +360,7 @@ void Dispatcher::checkSend() {
     } else {
       memcpy(&raw[len], outbound->payload, outbound->payload_len); len += outbound->payload_len;
 
+      beforeSend(outbound);
       uint32_t max_airtime = _radio->getEstAirtimeFor(len)*3/2;
       outbound_start = _ms->getMillis();
       bool success = _radio->startSendRaw(raw, len);
@@ -393,6 +397,7 @@ Packet* Dispatcher::obtainNewPacket() {
   } else {
     pkt->payload_len = pkt->path_len = 0;
     pkt->_snr = 0;
+    pkt->_sf = _reply_sf;
   }
   return pkt;
 }

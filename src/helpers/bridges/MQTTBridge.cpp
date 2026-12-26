@@ -4249,6 +4249,9 @@ void MQTTBridge::processPacketQueue() {
     }
 
     bool packet_eligible = false;
+#ifdef WITH_MULTI_SF
+    _publishing_sf = queued.sf;
+#endif
     bool packet_published = publishPacket(&queued.packet_copy, queued.is_tx,
                                           packet_eligible,
                                           queued.has_raw_data ? queued.raw_data : nullptr,
@@ -4384,6 +4387,9 @@ void MQTTBridge::processPacketQueue() {
     }
 
     bool packet_eligible = false;
+#ifdef WITH_MULTI_SF
+    _publishing_sf = queued.sf;
+#endif
     bool packet_published = publishPacket(&queued.packet_copy, queued.is_tx,
                                           packet_eligible,
                                           queued.has_raw_data ? queued.raw_data : nullptr,
@@ -4481,6 +4487,9 @@ uint8_t MQTTBridge::eligiblePacketSlots(uint8_t packet_type, MQTTMessageType typ
     // decision across two different masks.
     const uint16_t filter_mask = _obs->mqtt_slot_packet_filter[i];
     if (!MQTTPacketFilter::slotCandidate(slot_enabled, filter_mask, packet_type)) continue;
+#ifdef WITH_MULTI_SF
+    if (!MultiSF::allows(_obs->mqtt_slot_sf[i], _publishing_sf)) continue;
+#endif
 
     const bool topic_supported = buildTopicForSlot(i, type, topic, sizeof(topic));
     if (MQTTPacketFilter::slotEligible(slot_enabled, topic_supported,
@@ -4897,6 +4906,9 @@ void MQTTBridge::queuePacket(mesh::Packet* packet, bool is_tx) {
   queued.packet_copy = *packet;  // full value copy — safe from Dispatcher free
   queued.timestamp = millis();
   queued.is_tx = is_tx;
+#ifdef WITH_MULTI_SF
+  queued.sf = is_tx ? (_tx_sf ? _tx_sf : _prefs->sf) : _staged_sf;
+#endif
   queued.snr = 0.0f;
   queued.rssi = 0.0f;
 
@@ -4965,6 +4977,9 @@ void MQTTBridge::queuePacket(mesh::Packet* packet, bool is_tx) {
   queued.packet_copy = *packet;  // full value copy — safe from Dispatcher free
   queued.timestamp = millis();
   queued.is_tx = is_tx;
+#ifdef WITH_MULTI_SF
+  queued.sf = is_tx ? (_tx_sf ? _tx_sf : _prefs->sf) : _staged_sf;
+#endif
   queued.snr = 0.0f;
   queued.rssi = 0.0f;
 

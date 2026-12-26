@@ -358,8 +358,8 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
     stats.n_recv_direct = getNumRecvDirect();
     stats.err_events = _err_flags;
     stats.last_snr = (int16_t)(radio_driver.getLastSNR() * 4);
-    stats.n_direct_dups = std::min<uint32_t>(((SimpleMeshTables *)getTables())->getNumDirectDups(), 0xFFFF);
-    stats.n_flood_dups = std::min<uint32_t>(((SimpleMeshTables *)getTables())->getNumFloodDups(), 0xFFFF);
+    stats.n_direct_dups = std::min<uint32_t>(((NodeMeshTables *)getTables())->getNumDirectDups(), 0xFFFF);
+    stats.n_flood_dups = std::min<uint32_t>(((NodeMeshTables *)getTables())->getNumFloodDups(), 0xFFFF);
     stats.total_rx_air_time_secs = getReceiveAirTime() / 1000;
     stats.n_recv_errors = radio_driver.getPacketsRecvErrors();
     memcpy(&reply_data[4], &stats, sizeof(stats));
@@ -562,7 +562,9 @@ mesh::Packet *MyMesh::createSelfAdvert() {
   uint8_t app_data[MAX_ADVERT_DATA_SIZE];
   uint8_t app_data_len = _cli.buildAdvertData(ADV_TYPE_REPEATER, app_data);
 
-  return createAdvert(self_id, app_data, app_data_len);
+  mesh::Packet* pkt = createAdvert(self_id, app_data, app_data_len);
+  if (pkt) pkt->_sf = 0;   // main SF first, also when asked for over another one; logTx() adds the copies
+  return pkt;
 }
 
 File MyMesh::openAppend(const char *fname) {
@@ -613,8 +615,34 @@ void MyMesh::sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, ui
   }
 }
 
+#ifdef WITH_STATISTICS
 bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
+  const bool allowed = decideForward(packet);
+  if (packet->isRouteFlood()) {   // the reasons in the order decideForward() checks them
+    using namespace NodeStatistics;
+    Decision why = LOOP;
+    if (allowed) why = REPEATED;
+    else if (_prefs.disable_fwd) why = REPEAT_OFF;
+#ifdef WITH_MULTI_SF
+    else if (packet->_sf == MultiSF::kUnknownSF) why = UNKNOWN_SF;
+#endif
+    else if (packet->getPathHashCount() >= _prefs.flood_max) why = MAX_HOPS;
+    else if (mesh::isFloodHopLimitExceeded(packet, 0xFF, _prefs.flood_max_unscoped, 0xFF)) why = MAX_UNSCOPED;
+    else if (mesh::isFloodHopLimitExceeded(packet, 0xFF, 0xFF, _prefs.flood_max_advert)) why = MAX_ADVERT;
+    else if (recv_pkt_region == NULL) why = REGION;
+    StatisticsService::onDecision(getRTCClock()->getCurrentTime(), why);
+  }
+  return allowed;
+}
+
+bool MyMesh::decideForward(const mesh::Packet *packet) {
+#else
+bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
+#endif
   if (_prefs.disable_fwd) return false;
+#ifdef WITH_MULTI_SF
+  if (packet->_sf == MultiSF::kUnknownSF) return false;   // could end up on another SF
+#endif
   if (packet->isRouteFlood()
       && mesh::isFloodHopLimitExceeded(packet, _prefs.flood_max, _prefs.flood_max_unscoped, _prefs.flood_max_advert)) {
     return false;
@@ -663,14 +691,20 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
   if (_prefs.bridge_enabled) {
     // Store raw radio data for MQTT messages
     if (bridge) bridge->storeRawRadioData(raw, len, snr, rssi);
+#ifdef WITH_MULTI_SF
+    if (bridge) bridge->setReceivedSF(radio_driver.getLastRxSF());
+#endif
   }
 #endif
 }
 
 void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
+#ifdef WITH_MULTI_SF
+  pkt->_sf = MultiSF::packetSF(radio_driver.getLastRxSF(), radio_driver.getSpreadingFactor());
+#endif
 #ifdef DISPLAY_ACTIVITY_DASHBOARD
   // Valid parsed RF packet: the only event the dashboard's window counts.
-  _activity.recordPacket(millis(), (uint16_t)len, _radio->getEstAirtimeFor(len),
+  _activity.recordPacket(millis(), (uint16_t)len, _radio->getRxAirtimeFor(len),
                          (int8_t)(pkt->getSNR() * 4.0f), (int16_t)_radio->getLastRSSI());
 #endif
 #ifdef WITH_MQTT_BRIDGE
@@ -681,6 +715,16 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
   if (_prefs.bridge_pkt_src == 1) {
     if (bridge) bridge->onPacketReceived(pkt);
   }
+#endif
+
+#ifdef WITH_STATISTICS
+  uint8_t rx_sf = _prefs.sf;
+#ifdef WITH_MULTI_SF
+  rx_sf = radio_driver.getLastRxSF();
+#endif
+  // Not getEstAirtimeFor(): that assumes the main SF.
+  StatisticsService::onRx(getRTCClock()->getCurrentTime(), pkt, len, (int)_radio->getLastRSSI(), rx_sf,
+                          NodeStatistics::airtimeMs(rx_sf, _prefs.bw, _prefs.cr, RadioLibWrapper::preambleLengthForSF(rx_sf), len));
 #endif
 
   if (_logging) {
@@ -702,7 +746,37 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
   }
 }
 
+#ifdef WITH_MULTI_SF
+// Own adverts are repeated on every extra SF (see helpers/MultiSF.h).
+bool MyMesh::isOwnAdvert(const mesh::Packet* pkt) const {
+  return pkt->getPayloadType() == PAYLOAD_TYPE_ADVERT && pkt->getPathHashCount() == 0
+      && pkt->payload_len >= PUB_KEY_SIZE && self_id.matches(pkt->payload);
+}
+
+uint8_t MyMesh::txSF(const mesh::Packet* pkt) const {
+  return MultiSF::sendSF(pkt->_sf, radio_driver.getSpreadingFactor());
+}
+
+void MyMesh::beforeSend(const mesh::Packet* pkt) { radio_driver.setNextTxSF(txSF(pkt)); }
+
+void MyMesh::beforeChannelCheck(const mesh::Packet* next) { radio_driver.setScanSF(next ? txSF(next) : 0); }
+
+void MyMesh::queueAdvertOnExtraSFs(const mesh::Packet* pkt) {
+  if (!isOwnAdvert(pkt) || pkt->_sf != 0) return;   // the copies themselves are not copied
+  for (int i = 0; i < 4 && _prefs.extra_sf[i]; i++) {
+    mesh::Packet* copy = obtainNewPacket();
+    if (!copy) return;
+    *copy = *pkt;
+    copy->_sf = _prefs.extra_sf[i];
+    sendPacket(copy, 3, 500 * (i + 1));              // 3 = the priority of flood adverts
+  }
+}
+#endif
+
 void MyMesh::logTx(mesh::Packet *pkt, int len) {
+#ifdef WITH_MULTI_SF
+  queueAdvertOnExtraSFs(pkt);
+#endif
 #if defined(WITH_MQTT_NEIGHBORS)
   if (neighbor_discover_active && pkt == neighbor_discover_request
       && neighbor_discover_next < neighbor_discover_count) {
@@ -717,7 +791,17 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
 #endif
 
 #ifdef WITH_MQTT_BRIDGE
+#ifdef WITH_STATISTICS
+  uint8_t tx_sf = _prefs.sf;
+#ifdef WITH_MULTI_SF
+  tx_sf = txSF(pkt);
+#endif
+  StatisticsService::onTx(getRTCClock()->getCurrentTime(), pkt, len, tx_sf);
+#endif
   // MQTT bridge: always feed TX packets — bridge decides based on mqtt.tx setting
+#ifdef WITH_MULTI_SF
+  if (bridge) bridge->setTransmittedSF(txSF(pkt));
+#endif
   if (bridge) bridge->sendPacket(pkt);
 #elif defined(WITH_BRIDGE)
   // Non-MQTT bridge (ESP-NOW): use bridge.source setting
@@ -745,6 +829,9 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
 }
 
 void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
+#ifdef WITH_STATISTICS
+  StatisticsService::onTxFail();
+#endif
 #if defined(WITH_MQTT_NEIGHBORS)
   if (neighbor_discover_active && pkt == neighbor_discover_request
       && neighbor_discover_next < neighbor_discover_count) {
@@ -773,12 +860,20 @@ int MyMesh::calcRxDelay(float score, uint32_t air_time) const {
   return (int)((pow(_prefs.rx_delay_base, 0.85f - score) - 1.0) * air_time);
 }
 
+uint32_t MyMesh::airtimeOf(const mesh::Packet *packet) {
+  int len = packet->getPathByteLen() + packet->payload_len + 2;
+#ifdef WITH_MULTI_SF
+  if (packet->_sf) return radio_driver.getEstAirtimeOnSF(txSF(packet), len);
+#endif
+  return _radio->getEstAirtimeFor(len);
+}
+
 uint32_t MyMesh::getRetransmitDelay(const mesh::Packet *packet) {
-  uint32_t t = (_radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2) * _prefs.tx_delay_factor);
+  uint32_t t = (airtimeOf(packet) * _prefs.tx_delay_factor);
   return getRNG()->nextInt(0, 5*t + 1);
 }
 uint32_t MyMesh::getDirectRetransmitDelay(const mesh::Packet *packet) {
-  uint32_t t = (_radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2) * _prefs.direct_tx_delay_factor);
+  uint32_t t = (airtimeOf(packet) * _prefs.direct_tx_delay_factor);
   return getRNG()->nextInt(0, 5*t + 1);
 }
 
@@ -904,6 +999,10 @@ static bool isShare(const mesh::Packet *packet) {
 void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32_t timestamp,
                           const uint8_t *app_data, size_t app_data_len) {
   mesh::Mesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len); // chain to super impl
+
+#ifdef WITH_STATISTICS
+  StatisticsService::onAdvert(getRTCClock()->getCurrentTime(), packet, id, app_data, app_data_len, isShare(packet));
+#endif
 
   // if this a zero hop advert (and not via 'Share'), add it to neighbours
   if (packet->getPathHashCount() == 0 && !isShare(packet)) {
@@ -1137,6 +1236,7 @@ void MyMesh::sendNodeDiscoverReq() {
 
   auto pkt = createControlData(data, sizeof(data));
   if (pkt) {
+    pkt->_sf = 0;   // not an answer: main SF, whoever asked for it
     sendZeroHop(pkt);
   }
 }
@@ -1309,6 +1409,13 @@ void MyMesh::begin(FILESYSTEM *fs) {
   // load persisted prefs
   _cli.loadPrefs(_fs);
 
+#ifdef WITH_STATISTICS
+  StatisticsService::begin(_fs, self_id.pub_key);
+#endif
+#ifdef WITH_HOME_ASSISTANT
+  HomeService::begin(_fs, self_id.pub_key);
+#endif
+
 #ifdef SIM_WIFI_SSID
   // Emulator builds (Wokwi) boot with fresh NVS every run. Seed WiFi so the
   // observer auto-joins the simulator's network and brings the MQTT bridge up
@@ -1384,7 +1491,8 @@ void MyMesh::begin(FILESYSTEM *fs) {
   _alerter.setBridge(bridge);
 #endif
 
-#if defined(WITH_WEBCONFIG) && !defined(WEBCONFIG_NO_AUTO_AP)
+#if defined(WITH_WEBCONFIG) && !defined(WEBCONFIG_NO_AUTO_AP) && defined(ESP_PLATFORM)
+  // (nRF52 Ethernet waits for its DHCP lease: see maybeAutostartWebConfig().)
   // Existing Wi-Fi installs are complete by virtue of their stored SSID. An
   // Ethernet-only install uses the explicit completion marker instead.
   if (!mqttNetworkSetupComplete(_cli.getObserverPrefs())) {
@@ -1395,6 +1503,14 @@ void MyMesh::begin(FILESYSTEM *fs) {
 #endif
 
   radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+#if defined(USE_LR2021)
+  uint8_t num_extra_sf = 0;
+  while (num_extra_sf < 3 && _prefs.extra_sf[num_extra_sf] != 0) num_extra_sf++;
+  // Rejected when the main SF was changed so that the saved extra SFs no longer fit.
+  if (num_extra_sf > 0 && !configSideDetectors(_prefs.extra_sf, num_extra_sf, _prefs.bw)) {
+    Serial.println("Extra SFs not applied: they do not fit the main SF");
+  }
+#endif
   radio_driver.setTxPower(_prefs.tx_power_dbm);
 
   radio_driver.setRxBoostedGainMode(_prefs.rx_boosted_gain);
@@ -1633,7 +1749,7 @@ void MyMesh::saveIdentity(const mesh::LocalIdentity &new_id) {
 void MyMesh::clearStats() {
   radio_driver.resetStats();
   resetStats();
-  ((SimpleMeshTables *)getTables())->resetStats();
+  ((NodeMeshTables *)getTables())->resetStats();
 }
 
 #ifdef WITH_WEBCONFIG
@@ -1648,6 +1764,15 @@ bool MyMesh::startWebConfig(bool force_ap, char* reply) {
                                      self_id.pub_key, getFirmwareVer(), getBuildDate(), getRole(),
                                      _cli.getBoard()->getManufacturerName());
   }
+#ifndef ESP_PLATFORM
+  // RAK13800 Ethernet: LAN portal only (no WiFi radio for a setup AP).
+  if (force_ap) {
+    _webconfig->startSetupMode(reply);
+  } else {
+    _webconfig->startLanMode(!mqttNetworkSetupComplete(_cli.getObserverPrefs()), reply);
+  }
+  return true;
+#else
   if (force_ap) {
     // The setup AP owns WiFi outright; refuse while the bridge holds the STA.
     if (bridge && bridge->isRunning() &&
@@ -1664,6 +1789,40 @@ bool MyMesh::startWebConfig(bool force_ap, char* reply) {
     strcpy(reply, "Err: selected network not connected");
   }
   return true;
+#endif
+}
+
+// Network the portal serves on is up: the selected link on ESP32, the
+// RAK13800 Ethernet lease on nRF52.
+bool MyMesh::webConfigNetworkUp() const {
+#ifdef ESP_PLATFORM
+  return activeNetworkLink().isConnected();
+#else
+  return WebConfigServer::networkReady();
+#endif
+}
+
+// Boot-time portal start, once per boot, as soon as the network is up:
+//  - `webconfig.autostart on` (set in the portal or the CLI), and
+//  - on nRF52 Ethernet, first-run onboarding (ESP32 raises it in begin()).
+// `stop webconfig` therefore sticks until the next reboot.
+void MyMesh::maybeAutostartWebConfig() {
+  if (_wc_autostart_done || _webconfig) return;
+  const MQTTPrefs* obs = _cli.getObserverPrefs();
+  bool wanted = obs->webconfig_autostart != 0;
+#ifndef ESP_PLATFORM
+  wanted = wanted || !mqttNetworkSetupComplete(obs);
+#endif
+  if (!wanted) {
+    _wc_autostart_done = true;
+    return;
+  }
+  if (!webConfigNetworkUp()) return;   // retried every loop until the link is up
+  _wc_autostart_done = true;
+  char wc_reply[160];
+  wc_reply[0] = 0;
+  startWebConfig(false, wc_reply);
+  Serial.println(wc_reply);
 }
 
 bool MyMesh::stopWebConfig(char* reply) {
@@ -1681,6 +1840,19 @@ bool MyMesh::stopWebConfig(char* reply) {
 void MyMesh::buildStatsJson(char* buf, size_t buf_size) {
   char ip[20] = "";
   char wifi_rssi[12] = "null";
+#ifndef ESP_PLATFORM
+  const char* network_medium = "ethernet";
+  if (WebConfigServer::networkReady()) {
+    IPAddress eip = MQTTBridge::localIP();
+    snprintf(ip, sizeof(ip), "%u.%u.%u.%u", eip[0], eip[1], eip[2], eip[3]);
+  }
+  const unsigned long heap_free = (unsigned long)dbgHeapFree();
+  const unsigned long heap_min = heap_free;   // the nRF52 core keeps no low-water mark
+  const unsigned long heap_max_alloc = heap_free;
+#else
+  const unsigned long heap_free = (unsigned long)ESP.getFreeHeap();
+  const unsigned long heap_min = (unsigned long)ESP.getMinFreeHeap();
+  const unsigned long heap_max_alloc = (unsigned long)ESP.getMaxAllocHeap();
   NetworkLink& network = activeNetworkLink();
   const char* network_medium = network.mediumName();
   if (network.isConnected()) {
@@ -1692,6 +1864,7 @@ void MyMesh::buildStatsJson(char* buf, size_t buf_size) {
     strncpy(ip, WiFi.softAPIP().toString().c_str(), sizeof(ip) - 1);
     network_medium = "wifi-ap";
   }
+#endif
   int pos = snprintf(buf, buf_size,
       "{\"uptime_s\":%lu,\"batt_mv\":%u,"
       "\"heap_free\":%lu,\"heap_min\":%lu,\"heap_max_alloc\":%lu,"
@@ -1702,8 +1875,7 @@ void MyMesh::buildStatsJson(char* buf, size_t buf_size) {
       "\"tx_queue\":%d,\"wifi_rssi\":%s,\"network_medium\":\"%s\","
       "\"ip\":\"%s\",\"mqtt_queue\":%d,\"slots\":[",
       (unsigned long)(uptime_millis / 1000), (unsigned)board.getBattMilliVolts(),
-      (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
-      (unsigned long)ESP.getMaxAllocHeap(),
+      heap_free, heap_min, heap_max_alloc,
       (int)_radio->getNoiseFloor(), (int)radio_driver.getLastRSSI(),
       radio_driver.getLastSNR(),
       (unsigned long)(getTotalAirTime() / 1000), (unsigned long)(getReceiveAirTime() / 1000),
@@ -1734,6 +1906,35 @@ void MyMesh::buildStatsJson(char* buf, size_t buf_size) {
     first = false;
   }
   snprintf(buf + pos, buf_size - pos, "]}");
+}
+#endif
+
+#ifdef WITH_HOME_ASSISTANT
+void MyMesh::homeSnapshot() {
+  HomeService::Status s = {};
+  s.name = _prefs.node_name; s.firmware = getFirmwareVer(); s.board = board.getManufacturerName();
+  s.reset_reason = board.getResetReasonString(board.getResetReason());
+  s.freq = _prefs.freq; s.bw = _prefs.bw; s.sf = _prefs.sf; s.cr = _prefs.cr;
+  s.tx_power = _prefs.tx_power_dbm; s.repeat = !_prefs.disable_fwd; s.cad = _prefs.cad_enabled;
+  s.errors = _err_flags;
+  s.direct_dups = ((NodeMeshTables *)getTables())->getNumDirectDups();
+  s.flood_dups = ((NodeMeshTables *)getTables())->getNumFloodDups();
+#if MAX_NEIGHBOURS
+  for (int i = 0; i < MAX_NEIGHBOURS; i++) if (neighbours[i].heard_timestamp) s.neighbours++;
+#endif
+#ifdef WITH_MULTI_SF
+  s.extra_sf = _prefs.extra_sf;
+  for (uint8_t sf = MultiSF::kMinSF; sf <= MultiSF::kMaxSF; sf++) {
+    const CadGuard::Stats c = radio_driver.cadGuard().stats(sf);
+    if (c.scans) s.checks[s.n_checks++] = {sf, c.raise, c.scans, c.busy, c.cut};
+  }
+#endif
+  s.cpu_temp = board.getMCUTemperature();
+  char stats[1024];
+  stats[0] = 0;
+  buildStatsJson(stats, sizeof(stats));
+  const size_t len = strlen(stats);
+  HomeService::snapshot(s, len && stats[len - 1] == '}' ? stats : "null");   // null: cut off
 }
 #endif
 
@@ -1779,6 +1980,18 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     reply += 3;
     command += 3;
   }
+
+#ifdef WITH_HOME_ASSISTANT
+  if (HomeService::command(sender_timestamp, command, reply)) return;
+#endif
+
+#ifdef WITH_MULTI_SF
+  if (strcmp(command, "get cad.stats") == 0) {   // see helpers/CadGuard.h
+    strcpy(reply, "> ");
+    radio_driver.cadGuard().format(reply + 2, 140);
+    return;
+  }
+#endif
 
   // handle ACL related commands
   if (memcmp(command, "setperm ", 8) == 0) {   // format:  setperm {pubkey-hex} {permissions-int8}
@@ -1875,6 +2088,10 @@ void MyMesh::loop() {
 #ifdef WITH_BRIDGE
   // bridge.loop() is now handled by FreeRTOS task on Core 0 - no need to call it here
 #endif
+#if defined(WITH_MQTT_BRIDGE) && !defined(ESP_PLATFORM)
+  // The nRF52 Ethernet bridge has no task of its own: drive it from the mesh loop.
+  if (bridge) bridge->loop();
+#endif
 
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
     mesh::Packet *pkt = createSelfAdvert();
@@ -1910,7 +2127,20 @@ void MyMesh::loop() {
   }
 #endif
 
+#ifdef WITH_STATISTICS
+  if (StatisticsService::sampleDue()) {
+    StatisticsService::onSample(getRTCClock()->getCurrentTime(), (int)_radio->getNoiseFloor(), board.getBattMilliVolts(), getTotalAirTime(), _prefs);
+  }
+  StatisticsService::loop();
+  SpectrumService::loop(radio_driver);
+#endif
+#ifdef WITH_HOME_ASSISTANT
+  if (HomeService::snapshotDue()) homeSnapshot();
+  HomeService::loop(hasOutbound(), radio_driver.getPacketsRecv());
+#endif
+
 #ifdef WITH_WEBCONFIG
+  maybeAutostartWebConfig();
   if (_webconfig) {
     _webconfig->tick(millis());
     if (!_webconfig->isRunning() && !_webconfig->isStopping()) {
@@ -1931,6 +2161,9 @@ void MyMesh::loop() {
     if (!isnan(temperature)) {   // Supported boards with built-in temperature sensor. ESP32-C3 may return NAN
       telemetry.addTemperature(TELEM_CHANNEL_SELF, temperature);    // Built-in MCU Temperature
     }
+#ifdef WITH_HOME_ASSISTANT
+    HomeService::onTelemetry(telemetry.getBuffer(), telemetry.getSize());
+#endif
 
     // compare with previous telemetry, check if any deltas are greater than subscriber minimums
     for (int i = 0; i < acl.getNumClients(); i++) {
@@ -2537,6 +2770,10 @@ bool MyMesh::startNeighborDiscover(char* reply, bool periodic) {
 
 // To check if there is pending work
 bool MyMesh::hasPendingWork() const {
+#ifdef WITH_WEBCONFIG
+  // An open portal (incl. a firmware upload in flight) must not be slept away.
+  if (_webconfig) return true;
+#endif
 #if defined(WITH_BRIDGE)
   if (bridge && bridge->isRunning()) return true;  // bridge needs WiFi radio, can't sleep
 #endif

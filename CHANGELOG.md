@@ -8,6 +8,35 @@ existing behavior · **Internal** = refactor / under-the-hood · **Docs** = docu
 **Build** / **CI** = build system & automation. **⬆ Upstream sync** marks a merge of the
 upstream MeshCore `dev` branch, which generally pulls in a new MeshCore software version.
 
+### December 2026
+
+- **Fix** — With extra spreading factors set, a repeater repeats each packet only on the SF it arrived on and answers on the SF of the request; before, everything went out on the main SF, which carried traffic from one SF to another  <sub>2026-12-25</sub>
+- **New** — Up to 8 browsers can be signed in to the web portal at once; a new login no longer ends the others  <sub>2026-12-25</sub>
+- **New** — With extra spreading factors set, a repeater sends its own adverts on every one of them, not only on the main SF  <sub>2026-12-25</sub>
+- **New** — Statistics tab in the web portal (Wio-LR2021 Dev Kit, `WITH_STATISTICS`): an overview in plain sentences, live packets, node map with radar fallback, packet replay, network graph, usefulness of the repeater, airtime, traffic, radio, nodes and device health, counted per spreading factor and saved hourly  <sub>2026-12-25</sub>
+- **New** — Choose per MQTT slot which spreading factors it publishes (`mqttN.sf`, also in the portal), and set `extra.sf` in the portal, on Multi SF builds  <sub>2026-12-25</sub>
+- **New** · `platformio` — Seeed Wio-LR2021 Dev Kit: repeater and MQTT observer repeater, with Multi SF receive  <sub>2026-12-25</sub>
+- **Improvement** — Statistics tab: 40 % less memory, replies are streamed instead of built in RAM, the page fetches only what changed; now also on the Heltec V3 (shorter lists, `STATISTICS_COMPACT`)  <sub>2026-12-26</sub>
+- **New** — Statistics tab: *Improve* suggests settings that make the repeater safer or more useful, with the evidence, and can apply and undo them; *Spectrum* shows the band around the node as a live waterfall (LR2021, SX1262)  <sub>2026-12-26</sub>
+- **Fix** — With extra spreading factors set, the node no longer takes a packet on a slower SF for finished while it is still arriving, and does not send into it  <sub>2026-12-26</sub>
+- **Fix** — Receive airtime (`stats`, portal, MQTT) counts packets on extra spreading factors at their own length on Multi SF builds  <sub>2026-12-26</sub>
+- **New** — Statistics tab in English, German, Slovak and Hungarian: it follows the browser's language and can be switched at the top right  <sub>2026-12-26</sub>
+- **Fix** — Statistics tab: texts that said something else than what is measured (watchdog, `cad`, time to pass on, "today" for the last 24 hours, listen-only nodes), and the colours of the weekly heat maps  <sub>2026-12-26</sub>
+- **New** — Statistics tab, Improve: "Did it help?" compares before and after for every change of `txdelay`, `rxdelay`, `cad`, `int.thresh`, `tx` and `radio.rxgain`  <sub>2026-12-26</sub>
+- **Fix** — Statistics tab, Improve: advice on delays now follows the measured time per spreading factor instead of the number of neighbours, and no longer recommends switching `cad` on  <sub>2026-12-26</sub>
+- **Improvement** — With extra spreading factors set, each SF has its own duplicate filter with the full 160 places, so a busy SF no longer shortens the memory of the others; MeshCore's own filter is unchanged again  <sub>2026-12-26</sub>
+- **Fix** — `cad` on LR2021 radios: with extra spreading factors set, the scan ran with a detector setup the chip allows only for receiving, and always on the main SF. It now checks the SF the packet is sent on, confirms "busy", never waits longer than one packet can last and adjusts its sensitivity; `get cad.stats` shows the result. A packet that has just arrived is no longer lost to the scan  <sub>2026-12-26</sub>
+- **New** — Home Assistant without MQTT (Wio-LR2021 Dev Kit observer, `WITH_HOME_ASSISTANT`): the integration in `homeassistant/` finds the repeater on the network and shows its statistics as sensors; access needs a key of its own  <sub>2026-12-26</sub>
+- **New** — Blue LED of the Wio-LR2021 Dev Kit: off, sending, receiving, both, sign of life or only on problems (`led`, `led.flash`); screen always on, off or automatic, with adjustable brightness (`display.mode`, `display.brightness`). Also in the portal's new *Smart home* view  <sub>2026-12-26</sub>
+
+### November 2026
+
+- **New** — Firmware upload in the web portal (ESP32): pick a `firmware.bin` on the WiFi tab and the node installs it and reboots. It refuses merged images and wrong-chip files, and asks for confirmation before flashing an image for another board, an untagged image, or one older than the node's settings format  <sub>2026-11-07</sub>
+- **New** — `webconfig.autostart` (also a switch in the portal): the web portal starts at boot as soon as the network is up, on by default; turn it off per node, or per build with `-D WEBCONFIG_AUTOSTART_DEFAULT=0`  <sub>2026-11-07</sub>
+- **New** — Web portal on the RAK4631 + RAK13800 Ethernet observer, the same page and API served over the W5100S (LAN mode)  <sub>2026-11-07</sub>
+- **New** · `platformio` — MQTT observer repeater and room-server configs for Heltec V2  <sub>2026-11-07</sub>
+- **Fix** — With powersaving on and the bridge off, a repeater could sleep while the web portal was open  <sub>2026-11-07</sub>
+
 ### August 2026
 
 - **New** — Analytics dashboard on the Heltec V4 R8 Expansion Kit V2 TFT: 20-minute rolling RF activity with a packets-per-minute graph, on a dark padded layout that repaints only the rows that changed  <sub>2026-08-28</sub>

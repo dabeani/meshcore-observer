@@ -121,7 +121,13 @@ def main():
     lines.append("%s%s" % (HASH_MARKER, src_hash))
     lines.append("#pragma once")
     lines.append("#include <stdint.h>")
+    # ESP32 ships <pgmspace.h>; the Adafruit nRF52 core (RAK4631 Ethernet
+    # portal) only has <avr/pgmspace.h>.
+    lines.append("#if defined(__has_include) && __has_include(<pgmspace.h>)")
     lines.append("#include <pgmspace.h>")
+    lines.append("#else")
+    lines.append("#include <avr/pgmspace.h>")
+    lines.append("#endif")
     lines.append("")
     lines.append("const uint32_t WEBCONFIG_HTML_GZ_LEN = %d;" % len(gz))
     lines.append('const char WEBCONFIG_HTML_ETAG[] = "\\"%s\\"";' % etag)
@@ -140,4 +146,32 @@ def main():
            % (SOURCE, OUTPUT, len(src.encode("utf-8")), len(raw), len(gz)))
 
 
+def define_firmware_variant():
+    """Stamp the build with the hardware it is built for: "<variant>/<board>".
+
+    The portal's firmware upload (POST /api/firmware) reads the same tag out of
+    an uploaded image ("ota-variant:<name>", see src/helpers/FirmwareImageCheck.h)
+    and asks for confirmation before flashing a build for a different board.
+    The variant is the first `-I variants/<dir>` include; the PlatformIO board id
+    is appended because two boards can share one variants dir (Heltec Wireless
+    Tracker V1.1 and V2 both build from variants/heltec_tracker_v2). Only runs
+    inside PlatformIO.
+    """
+    try:
+        pio_env = env  # noqa: F821
+    except NameError:
+        return
+    import re
+    flags = pio_env.GetProjectOption("build_flags", "")
+    if isinstance(flags, (list, tuple)):
+        flags = " ".join(flags)
+    m = re.search(r"-I\s*variants/([A-Za-z0-9_.\-]+)", flags)
+    if not m:
+        return
+    board = pio_env.subst("$BOARD") or "unknown"
+    tag = "%s/%s" % (m.group(1), board)
+    pio_env.Append(CPPDEFINES=[("WEBCONFIG_FW_VARIANT", pio_env.StringifyMacro(tag))])
+
+
+define_firmware_variant()
 main()

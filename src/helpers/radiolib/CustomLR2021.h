@@ -68,7 +68,28 @@ class CustomLR2021 : public LR2021 {
       return true;  // success
     }
     
+    // Channel activity detection on the SF that is set, for 2 symbols. RadioLib's scanChannel()
+    // waits for the chip without a time limit; this gives up and returns an error.
+    int16_t scanOnce(uint8_t det_peak) {
+      ChannelScanConfig_t cfg = {};
+      cfg.cad.symNum = 2;
+      cfg.cad.detPeak = det_peak;
+      cfg.cad.detMin = cfg.cad.exitMode = RADIOLIB_LR2021_CAD_PARAM_DEFAULT;
+      cfg.cad.irqFlags = RADIOLIB_IRQ_CAD_DEFAULT_FLAGS;
+      cfg.cad.irqMask = RADIOLIB_IRQ_CAD_DEFAULT_MASK;
+      int16_t status = startChannelScan(cfg);
+      if (status != RADIOLIB_ERR_NONE) return status;
+      const uint32_t limit = 10 + (uint32_t)(4.0f * (float)(1UL << spreadingFactor) / bandwidthKhz);   // twice as long as needed
+      for (const uint32_t began = millis(); !mod->hal->digitalRead(mod->getIrq()); mod->hal->yield()) {
+        if (millis() - began > limit) return RADIOLIB_ERR_RX_TIMEOUT;
+      }
+      return getChannelScanResult();
+    }
+
+    void rfSwitchToRx() { mod->setRfSwitchState(Module::MODE_RX); }   // for the wrapper's peek()
     float getFreqMHz() const { return freqMHz; }
+    float getBandwidthKhz() const { return bandwidthKhz; }
+    uint8_t getCodingRateDenom() const { return codingRate + 4; }   // 5..8
 
     bool isHighFreqPath() const { return freqMHz > RADIOLIB_LR2021_LF_CUTOFF_FREQ; }
 

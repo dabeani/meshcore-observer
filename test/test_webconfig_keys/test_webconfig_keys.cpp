@@ -17,6 +17,7 @@ TEST(WebConfigKeys, AllowsKnownScalarKeys) {
   EXPECT_TRUE(wcIsAllowedSetKey("mqtt.neighbors"));
   EXPECT_TRUE(wcIsAllowedSetKey("mqtt.neighbors.interval"));
   EXPECT_TRUE(wcIsAllowedSetKey("snmp.community"));
+  EXPECT_TRUE(wcIsAllowedSetKey("webconfig.autostart"));
   EXPECT_TRUE(wcIsAllowedSetKey("timezone.offset"));
 }
 
@@ -28,6 +29,8 @@ TEST(WebConfigKeys, AllowsPerSlotKeys) {
   EXPECT_TRUE(wcIsAllowedSetKey("mqtt6.audience"));  // MAX_MQTT_SLOTS == 6
   EXPECT_TRUE(wcIsAllowedSetKey("mqtt2.iata"));
   EXPECT_TRUE(wcIsAllowedSetKey("mqtt3.neighbors"));
+  EXPECT_TRUE(wcIsAllowedSetKey("mqtt2.sf"));
+  EXPECT_TRUE(wcIsAllowedSetKey("extra.sf"));
 }
 
 TEST(WebConfigKeys, RejectsDangerousOrUnknownKeys) {

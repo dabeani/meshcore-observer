@@ -34,6 +34,7 @@ public:
   virtual void startFrame(ColorVal bkg = UIColor::window_bkg) = 0;
   // Rotate 180 degrees from the compiled orientation. No-op where unsupported.
   virtual void setFlipped(bool flipped) { }
+  virtual void setBrightness(uint8_t percent) { }   // 1..100; no-op where unsupported
   virtual void setTextSize(int sz) = 0;
   virtual void setColor(ColorVal c) = 0;
   virtual void setCursor(int x, int y) = 0;

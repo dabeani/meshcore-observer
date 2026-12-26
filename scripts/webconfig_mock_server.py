@@ -46,6 +46,9 @@ sys.path.insert(0, HERE)
 # The build-time comment stripper, shared so --minify serves byte-for-byte what
 # the generator embeds rather than a second implementation that could drift.
 from webconfig_minify import strip_source  # noqa: E402
+import statistics_mock  # noqa: E402
+
+MOCK_VARIANT = "heltec_v4/heltec_v4"   # board the mock claims; /api/firmware compares against it
 
 MINIFY = False
 # Overridable with --fw-version to exercise the console's channel labelling:
@@ -104,6 +107,7 @@ def default_config(setup_mode):
             # Stored in NodePrefs like any other radio pref; only the COMMAND
             # is board-specific, so the value exists even where nothing drives it.
             "fem_rxgain": True, "fem_txgain": False,
+            "extra_sf": "off",   # sent by WITH_MULTI_SF builds only
             "repeat": True, "flood_max": 64, "flood_max_advert": 8,
             "flood_max_unscoped": 8, "loop_detect": "moderate",
             "name": "MockNode", "lat": 39.7392, "lon": -104.9903,
@@ -126,6 +130,7 @@ def default_config(setup_mode):
             "neighbors": "auto", "neighbors_interval": 24,
             "slots": [_slot() for _ in range(6)],
         },
+        "webconfig": {"autostart": True},
         # Settings the CLI reaches but no portal form does, so they are absent
         # from /api/config (see config_json) and live only here. Without them
         # the terminal answers "unknown config key" for perfectly real commands.
@@ -146,7 +151,7 @@ def default_config(setup_mode):
 def _slot():
     return {"preset": "none", "server": "", "port": 8883, "username": "",
             "password": "", "token": "", "topic": "", "audience": "",
-            "filter": "all", "iata": "", "neighbors": "auto"}
+            "filter": "all", "iata": "", "neighbors": "auto", "sf": "all"}
 
 
 class State:
@@ -154,6 +159,7 @@ class State:
         self.lock = threading.Lock()
         self.setup_mode = args.setup
         self.active_slots = args.active_slots
+        self.has_wifi = not args.no_wifi
         # Board::handleCommand() commands this "board" answers. Empty by default:
         # the mock is a Heltec V3, which implements no such hook at all.
         self.board_cmds = [c for c in args.board_cmds.split(",") if c]
@@ -202,7 +208,14 @@ class State:
             "uptime_s": int(time.time() - self.start),
             "runtime_slots": 6, "max_slots": 6, "active_slots": self.active_slots,
             "max_cmds": CLI_MAX_CMDS,
+            "has_wifi": self.has_wifi,
         }
+        # Firmware upload exists only where the build has an OTA slot (ESP32).
+        if self.has_wifi:
+            out["fw_upload"] = True
+            out["statistics"] = True   # WITH_STATISTICS builds
+            out["smart_home"] = True   # WITH_HOME_ASSISTANT builds
+            out["variant"] = MOCK_VARIANT
         # ABSENT, not empty, until the board has been probed: the node's routes
         # go live a tick before probeBoardCommands() runs, and the page has to
         # retry rather than latch "this board has no board commands".
@@ -219,7 +232,8 @@ BOOL_KEYS = {"cad": ("radio", "cad"), "radio.rxgain": ("radio", "rxgain"),
              "repeat": ("radio", "repeat"), "mqtt.status": ("mqtt", "status"),
              "mqtt.packets": ("mqtt", "packets"), "mqtt.raw": ("mqtt", "raw"),
              "mqtt.rx": ("mqtt", "rx"), "mqtt.advert.verify": ("mqtt", "advert_verify"),
-             "snmp": ("mqtt", "snmp")}
+             "snmp": ("mqtt", "snmp"),
+             "webconfig.autostart": ("webconfig", "autostart")}
 INT_KEYS = {"tx": ("radio", "tx"), "flood.max": ("radio", "flood_max"),
             "flood.max.advert": ("radio", "flood_max_advert"),
             "flood.max.unscoped": ("radio", "flood_max_unscoped"),
@@ -340,6 +354,17 @@ def apply_set(cfg, key, val):
             return False, "Error: public key must be 64 hex characters (32 bytes)"
         cfg["mqtt"]["owner"] = val
         return True, "OK"
+
+    if key == "extra.sf":   # CustomLR2021Wrapper::configSideDetectors
+        main = cfg["radio"]["sf"]
+        if val in ("off", "0"):
+            cfg["radio"]["extra_sf"] = "off"
+            return True, "OK - extra SFs off, reboot to apply"
+        sfs = [int(s) if s.isdigit() else 0 for s in val.split(",")]
+        if len(sfs) > (1 if main >= 10 else 3) or any(not main < n <= min(12, main + 4) for n in sfs):
+            return False, "Invalid extra SF config"
+        cfg["radio"]["extra_sf"] = ",".join(map(str, sfs))
+        return True, "OK - extra SFs set"
 
     m = re.match(r"^mqtt([1-6])\.(\w+)$", key)
     if m:
@@ -517,6 +542,12 @@ def apply_slot_set(cfg, idx, field, val):
             return False, "Error: use auto, on, or off"
         slot["neighbors"] = val
         return True, "OK - slot %d neighbors: %s" % (idx + 1, val)
+    if field == "sf":   # MultiSF::parse
+        sfs = [] if val.strip() in ("", "all") else val.split(",")
+        if any(not s.strip().isdigit() or not 5 <= int(s) <= 12 for s in sfs):
+            return False, "Error: sf must be all or a list of 5-12, e.g. 9,10"
+        slot["sf"] = ",".join(str(n) for n in sorted({int(s) for s in sfs})) or "all"
+        return True, "OK - slot %d spreading factors: %s" % (idx + 1, slot["sf"])
     if field == "filter":
         canonical = canonical_packet_filter(val)
         if canonical is None:
@@ -693,7 +724,7 @@ def cli_read_key(cfg, key):
     return {
         "name": r["name"], "lat": r["lat"], "lon": r["lon"],
         "radio": "%.3f,%.2f,%d,%d" % (r["freq"], r["bw"], r["sf"], r["cr"]),
-        "bw": r["bw"], "sf": r["sf"], "cr": r["cr"],
+        "bw": r["bw"], "sf": r["sf"], "cr": r["cr"], "extra.sf": r["extra_sf"],
         "mqtt.iata": cfg["mqtt"]["iata"], "mqtt.owner": cfg["mqtt"]["owner"],
     }.get(key)
 
@@ -872,6 +903,29 @@ class Handler(BaseHTTPRequestHandler):
             if self._need_auth():
                 return
             return self._json(200, self._stats())
+        if path == "/api/statistics":   # WITH_STATISTICS builds
+            if self._need_auth():
+                return
+            return self._json(200, statistics_mock.reply(parse_qs(urlsplit(self.path).query)))
+        if path == "/api/home":         # WITH_HOME_ASSISTANT builds
+            return self._home("GET")
+        if path == "/api/spectrum":
+            if self._need_auth():
+                return
+            return self._json(200, statistics_mock.SPECTRUM.reply(parse_qs(urlsplit(self.path).query)))
+        if path == "/statistics.js":
+            lang = parse_qs(urlsplit(self.path).query).get("lang", [""])[0]
+            if lang and lang not in ("de", "sk", "hu"):
+                return self._json(404, {})
+            name = os.path.join("lang", lang + ".json") if lang else "statistics.js"
+            with open(os.path.join(os.path.dirname(INDEX_HTML), name), "rb") as f:
+                body = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json" if lang else "text/javascript")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/api/scan":
             if self._need_auth():
                 return
@@ -898,9 +952,47 @@ class Handler(BaseHTTPRequestHandler):
             if self._need_auth():
                 return
             return self._json(200, {"ok": True})
+        if path == "/api/firmware":
+            if self._need_auth():
+                return
+            return self._firmware_post()
+        if path == "/api/home":
+            return self._home("POST")
         if path == "/api/portal/exit":
             return self._json(200, {"ok": True, "url": "http://localhost:%d/" % PORT})
         return self._json(404, {"error": "not found"})
+
+    def _home(self, method):
+        return self._json(*statistics_mock.HOME_API.request(method, self.headers, parse_qs(urlsplit(self.path).query), self._stats()))
+
+    def _firmware_post(self):
+        # Mirrors FirmwareImageCheck.h closely enough for the page's flows:
+        # header/merged-image refusals, and the 409 {force:true} confirmation for
+        # an untagged or other-board image. Nothing is flashed, the "reboot" is fake.
+        if not ST.has_wifi:
+            return self._json(404, {"error": "not found"})
+        n = int(self.headers.get("Content-Length", 0))
+        data = self.rfile.read(n) if n else b""
+        force = "force=1" in self.path
+        if not data:
+            return self._json(400, {"error": "no firmware in request"})
+        if data[0] != 0xE9:
+            return self._json(400, {"error": "not an ESP32 firmware image (.bin)"})
+        if len(data) > 0x8001 and data[0x8000:0x8002] == b"\xaa\x50":
+            return self._json(400, {"error": "this is a merged image (*-merged.bin); "
+                                             "upload the plain firmware .bin instead"})
+        m = re.search(rb"ota-variant:([A-Za-z0-9_./\-]+)\x00", data)
+        c = re.search(rb"ota-compat:([0-9]+)", data)
+        if not force:
+            if not m or not c:
+                return self._json(409, {"force": True, "error":
+                                        "image carries no observer build tags (stock MeshCore or an "
+                                        "older observer build), so its board cannot be verified"})
+            if m.group(1).decode() != MOCK_VARIANT:
+                return self._json(409, {"force": True, "error": "image is built for '%s', this node is '%s'"
+                                        % (m.group(1).decode(), MOCK_VARIANT)})
+        print("mock: firmware accepted (%d bytes%s)" % (len(data), ", forced" if force else ""))
+        return self._json(200, {"ok": True, "reboot": True})
 
     # -- endpoint impls --
     def _serve_index(self):
@@ -1077,7 +1169,9 @@ class Handler(BaseHTTPRequestHandler):
             if cmd.startswith(CLI_DEFERRED_REBOOT):
                 reply = "OK - reboot queued"
             else:
-                _, reply = run_cli(ST.cfg, cmd)
+                reply = statistics_mock.HOME_API.cli(cmd)
+                if reply is None:
+                    _, reply = run_cli(ST.cfg, cmd)
                 if cmd.startswith("password "):
                     reply = "OK"      # never echo the new password back
                     ST.admin_pwd_set = True
@@ -1178,6 +1272,8 @@ def main():
                          "radio.fem.rxgain,radio.fem.txgain,fan (default: none, like a Heltec V3)")
     ap.add_argument("--fw-version", default=FW_VERSION,
                     help="version string to report, shaped like build.sh's embedded one")
+    ap.add_argument("--no-wifi", action="store_true",
+                    help="wired-only board (RAK4631 Ethernet): status reports has_wifi false")
     ap.add_argument("--minify", action="store_true",
                     help="serve the comment-stripped page the device ships, not the source")
     args = ap.parse_args()

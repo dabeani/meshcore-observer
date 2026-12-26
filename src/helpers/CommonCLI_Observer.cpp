@@ -34,6 +34,7 @@
 #include "MQTTDefaults.h"
 #include "MQTTNeighborsPolicy.h"  // mqtt.neighbors auto/on/off and per-preset opt-in
 #include "MQTTPacketFilter.h"
+#include "MultiSF.h"
 #include "MQTTTopicRouter.h"   // mqttSlotIata() — a slot's effective region code
 #include "ObserverSelfHealRtc.h"  // last self-heal cause and count for get mqtt.selfheal
 #endif
@@ -126,7 +127,8 @@ static bool isObserverPrefsSetCommand(const char* config) {
       strncmp(config, "wifi.", 5) == 0 ||
       strncmp(config, "timezone", 8) == 0 ||
       strncmp(config, "alert", 5) == 0 ||
-      strncmp(config, "display.", 8) == 0;
+      strncmp(config, "display.", 8) == 0 ||
+      strncmp(config, "webconfig.", 10) == 0;
 }
 
 // Keep observer setters atomic from the caller's perspective. The live object
@@ -220,10 +222,11 @@ bool CommonCLI::persistObserverPrefs(char* reply) {
   }
   // The running node is back on the old value either way, but only claim the
   // change is gone when the write really was undone on flash.
+  const char* why = _mqtt_save_fail_reason ? _mqtt_save_fail_reason : "unknown";
   if (_observer_save_indeterminate) {
-    strcpy(reply, "Error: setting not persisted; flash state unresolved, recheck after reboot");
+    snprintf(reply, 160, "Error: not persisted (%s); flash state unresolved, recheck after reboot", why);
   } else {
-    strcpy(reply, "Error: setting not persisted; change rolled back");
+    snprintf(reply, 160, "Error: not persisted (%s); change rolled back", why);
   }
   return false;
 #else
@@ -287,6 +290,20 @@ bool CommonCLI::handleObserverSetCmd(uint32_t sender_timestamp, const char* conf
     }
     if (!persistObserverPrefs(reply)) return true;
     strcpy(reply, _mqtt_prefs.display_flip ? "OK - display rotated 180" : "OK - display upright");
+  } else if (memcmp(config, "webconfig.autostart ", 20) == 0) {
+    const char* val = &config[20];
+    if (strcmp(val, "0") == 0 || strcmp(val, "off") == 0) {
+      _mqtt_prefs.webconfig_autostart = 0;
+    } else if (strcmp(val, "1") == 0 || strcmp(val, "on") == 0) {
+      _mqtt_prefs.webconfig_autostart = 1;
+    } else {
+      strcpy(reply, "Error: webconfig.autostart must be on/off");
+      return true;
+    }
+    if (!persistObserverPrefs(reply)) return true;
+    strcpy(reply, _mqtt_prefs.webconfig_autostart
+                      ? "OK - web portal starts at boot"
+                      : "OK - web portal starts only on 'start webconfig'");
   } else if (memcmp(config, "display.timeout ", 16) == 0) {
     const char* val = &config[16];
     bool all_digits = (*val != '\0');
@@ -466,7 +483,11 @@ bool CommonCLI::handleObserverSetCmd(uint32_t sender_timestamp, const char* conf
         strcpy(reply, "OK - saved (NTP sync unavailable)");
       }
 #else
-      strcpy(reply, "OK - saved");
+      if (_callbacks->isMqttBridgeRunning() && _callbacks->syncMqttNtp()) {
+        strcpy(reply, "OK - saved (NTP sync queued; check 'get mqtt.ntp.diag')");
+      } else {
+        strcpy(reply, "OK - saved");
+      }
 #endif
     }
   } else if (memcmp(config, "wifi.ssid ", 10) == 0) {
@@ -725,6 +746,20 @@ bool CommonCLI::handleObserverSetCmd(uint32_t sender_timestamp, const char* conf
 #elif defined(WITH_MQTT_BRIDGE)
     } else if (strncmp(subcmd, "neighbors ", 10) == 0) {
       strcpy(reply, "Err - neighbors not enabled in this build");
+#endif
+#ifdef WITH_MULTI_SF
+    } else if (strcmp(subcmd, "sf") == 0 || strncmp(subcmd, "sf ", 3) == 0) {
+      // Read live by the MQTT task; no bridge restart needed.
+      uint16_t route;
+      if (!MultiSF::parse(subcmd + 2, &route)) {
+        strcpy(reply, "Error: sf must be all or a list of 5-12, e.g. 9,10");
+      } else {
+        _mqtt_prefs.mqtt_slot_sf[slot] = route;
+        if (!persistObserverPrefs(reply)) return true;
+        char text[MultiSF::kTextSize];
+        MultiSF::format(route, text);
+        sprintf(reply, "OK - slot %d spreading factors: %s", slot + 1, text);
+      }
 #endif
     } else if (strcmp(subcmd, "filter") == 0 ||
                strncmp(subcmd, "filter ", 7) == 0) {
@@ -998,6 +1033,8 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
     sprintf(reply, "> %d", (uint32_t)_mqtt_prefs.display_timeout_secs);
   } else if (memcmp(config, "display.flip", 12) == 0) {
     strcpy(reply, _mqtt_prefs.display_flip ? "> on" : "> off");
+  } else if (memcmp(config, "webconfig.autostart", 19) == 0) {
+    strcpy(reply, _mqtt_prefs.webconfig_autostart ? "> on" : "> off");
 #ifdef WITH_MQTT_BRIDGE
   } else if (memcmp(config, "mqtt.origin", 11) == 0) {
     char effective_origin[32];
@@ -1087,7 +1124,11 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
       strcpy(reply, "Error: NTP diag unavailable");
     }
 #else
-    strcpy(reply, "Error: not supported on this platform");
+    if (!_callbacks->isMqttBridgeRunning()) {
+      strcpy(reply, "Error: MQTT bridge not running");
+    } else if (!_callbacks->runMqttNtpDiag(reply, 160, sender_timestamp == 0)) {
+      strcpy(reply, "Error: NTP diag unavailable");
+    }
 #endif
   } else if (memcmp(config, "mqtt.ntp", 8) == 0 && (config[8] == '\0' || config[8] == ' ')) {
     sprintf(reply, "> %s", MQTTBridge::effectiveNtpPrimary(&_mqtt_prefs));
@@ -1149,6 +1190,12 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
     } else if (strcmp(subcmd, "neighbors") == 0) {
       strcpy(reply, "Err - neighbors not enabled in this build");
 #endif
+#ifdef WITH_MULTI_SF
+    } else if (strcmp(subcmd, "sf") == 0) {
+      char text[MultiSF::kTextSize];
+      MultiSF::format(_mqtt_prefs.mqtt_slot_sf[slot], text);
+      sprintf(reply, "> %s", text);
+#endif
     } else if (strcmp(subcmd, "filter") == 0) {
       char filter_text[MQTTPacketFilter::kFilterTextSize];
       if (MQTTPacketFilter::format(_mqtt_prefs.mqtt_slot_packet_filter[slot],
@@ -1171,6 +1218,15 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
     } else {
       strcpy(reply, _mqtt_prefs.wifi_password[0] ? "> ******** (serial only)" : "> (not set)");
     }
+#ifndef ESP_PLATFORM
+  } else if (strcmp(config, "link.diag") == 0 || strcmp(config, "link.dns") == 0 ||
+             memcmp(config, "link.status", 11) == 0 ||
+             memcmp(config, "wifi.status", 11) == 0 ||
+             memcmp(config, "eth.link", 8) == 0) {
+    // nRF52 + RAK13800 Ethernet builds have no NetworkLink: the MQTT Ethernet
+    // bridge owns the wired link and reports it directly.
+    MQTTBridge::formatNetworkStatusReply(reply, 160);
+#else
   } else if (strcmp(config, "link.diag") == 0) {
     activeNetworkLink().formatDiagnostics(reply, 160);
   } else if (strcmp(config, "link.dns") == 0) {
@@ -1255,6 +1311,7 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
       }
 #endif
     }
+#endif  // !ESP_PLATFORM
   } else if (memcmp(config, "wifi.powersave", 14) == 0) {
     sprintf(reply, "> %s", WifiPowerSavePolicy::nameFor(_mqtt_prefs.wifi_power_save));
   } else if (memcmp(config, "wifi.txpower", 12) == 0) {
@@ -1382,7 +1439,7 @@ bool CommonCLI::handleObserverCommand(uint32_t sender_timestamp, char* command, 
     // triggered by someone expecting to hand-upload a binary.
     //   ota check  -> report available build, do not flash
     //   ota update -> download and flash, then reboot
-#if defined(WITH_MQTT_BRIDGE) && defined(OTA_MANIFEST_BASE)
+#if defined(WITH_MQTT_BRIDGE) && defined(OTA_MANIFEST_BASE) && defined(ESP_PLATFORM)
     if (!activeNetworkLink().isConnected()) {
       snprintf(reply, 160, "ERR: %s not connected",
                activeNetworkLink().mediumName());

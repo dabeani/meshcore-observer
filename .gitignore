@@ -20,6 +20,7 @@ venv/
 # Script-generated cert bundles (see scripts/generate_cert_bundle.py)
 src/certs/x509_crt_bundle.bin
 src/helpers/esp32/WebConfigHtml.h
+src/helpers/esp32/StatisticsUi.h
 ssl_certs/cacert.pem
 platformio.local.ini
 .cursor/*
@@ -37,3 +38,25 @@ scripts/__pycache__/*
 # Not committed because they must be rebuilt for every espressif32 platform bump.
 .mbedtls-4k/
 .github/hooks/impeccable.json
+
+# Exported firmware images: published as release files, not in the repository
+/*-firmware.bin
+/*-firmware-merged.bin
+*.elf
+*.uf2
+
+# Python and test leftovers
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Never publish: local settings, keys and certificates
+.env
+.env.*
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile
+*.code-workspace
+AGENTS.md
+CLAUDE.md

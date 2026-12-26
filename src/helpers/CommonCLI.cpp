@@ -390,6 +390,21 @@ bool CommonCLI::savePrefs(FILESYSTEM* fs, bool save_mqtt) {
 static const uint32_t MQTT_JSON_FNV1A_OFFSET_BASIS = 2166136261u;
 static const uint32_t MQTT_JSON_FNV1A_PRIME = 16777619u;
 
+// Decode buffer for a legacy /mqtt_prefs image (up to 2.9 KB). nRF52 runs
+// setup() - and so loadPrefs() - on the 4 KB Arduino loop-task stack, so the
+// image lives on the heap there; other platforms keep it on the stack.
+template <typename T>
+struct LegacyPrefsImage {
+#if defined(NRF52_PLATFORM)
+  T* p = new (std::nothrow) T();
+  ~LegacyPrefsImage() { delete p; }
+#else
+  T storage = {};
+  T* p = &storage;
+#endif
+  explicit operator bool() const { return p != nullptr; }
+};
+
 // Set default values for MQTT preferences (used when file doesn't exist or is corrupted)
 static void setMQTTPrefsDefaults(MQTTPrefs* prefs) {
   applyMQTTDefaults(prefs);
@@ -655,7 +670,12 @@ static bool recoverMqttPrefsFiles(FILESYSTEM* fs) {
 // cleanup. A power loss at every boundary leaves at least one recoverable file.
 class MQTTPrefsJsonFileStore {
 public:
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+  // Adafruit LittleFS File has no default constructor; it is bound to its FS.
+  explicit MQTTPrefsJsonFileStore(FILESYSTEM* fs) : _fs(fs), _file(*fs) {}
+#else
   explicit MQTTPrefsJsonFileStore(FILESYSTEM* fs) : _fs(fs) {}
+#endif
 
   bool begin() {
     _finished = false;
@@ -833,6 +853,8 @@ public:
   int available() override { return 0; }
   int read() override { return -1; }
   int peek() override { return -1; }
+  // Pure virtual in the Adafruit nRF52 core's Stream; the store commits on finish().
+  void flush() override {}
   bool ok() const { return _ok; }
 
 private:
@@ -987,7 +1009,9 @@ void CommonCLI::loadMQTTPrefs(
               break;
             }
             case MQTTPrefsCodec::Source::LegacyThreeSlotBase: {
-              ThreeSlotBaseMQTTPrefs old_prefs = {};
+              LegacyPrefsImage<ThreeSlotBaseMQTTPrefs> image;
+              if (!image) break;
+              ThreeSlotBaseMQTTPrefs& old_prefs = *image.p;
               if (file.read((uint8_t *)&old_prefs, sizeof(old_prefs)) == sizeof(old_prefs)) {
                 if (MQTTPrefsCodec::isPlausibleLegacy(plan.source,
                                                        (const uint8_t *)&old_prefs, sizeof(old_prefs))) {
@@ -1000,7 +1024,9 @@ void CommonCLI::loadMQTTPrefs(
               break;
             }
             case MQTTPrefsCodec::Source::LegacyThreeSlot: {
-              ThreeSlotMQTTPrefs old_prefs = {};
+              LegacyPrefsImage<ThreeSlotMQTTPrefs> image;
+              if (!image) break;
+              ThreeSlotMQTTPrefs& old_prefs = *image.p;
               if (file.read((uint8_t *)&old_prefs, sizeof(old_prefs)) == sizeof(old_prefs)) {
                 if (MQTTPrefsCodec::isPlausibleLegacy(plan.source,
                                                        (const uint8_t *)&old_prefs, sizeof(old_prefs))) {
@@ -1104,7 +1130,9 @@ void CommonCLI::loadMQTTPrefs(
 }
 
 bool CommonCLI::saveMQTTPrefs(FILESYSTEM* fs) {
+  _mqtt_save_fail_reason = nullptr;
   if (_mqtt_prefs_hold) {
+    _mqtt_save_fail_reason = "prefs held at boot (stored file unreadable/newer)";
     // Loading deliberately preserved the source file. Do not replace it with this
     // boot's defaults after an unsupported, corrupt, or temporarily failed read.
     MESH_DEBUG_PRINTLN("MQTT: observer preference source held, not overwriting /mqtt.json");
@@ -1113,6 +1141,7 @@ bool CommonCLI::saveMQTTPrefs(FILESYSTEM* fs) {
 
   MQTTPrefs* repair_defaults = new (std::nothrow) MQTTPrefs;
   if (repair_defaults == nullptr) {
+    _mqtt_save_fail_reason = "out of memory";
     MESH_DEBUG_PRINTLN("MQTT: no memory to normalize observer settings before save");
     return false;
   }
@@ -1122,7 +1151,10 @@ bool CommonCLI::saveMQTTPrefs(FILESYSTEM* fs) {
   // large temporary before file I/O and the independent verification scratch.
   delete repair_defaults;
   bool repaired = false;
-  if (!serializer.normalize(&repaired)) return false;
+  if (!serializer.normalize(&repaired)) {
+    _mqtt_save_fail_reason = "normalize failed";
+    return false;
+  }
   if (repaired) MESH_DEBUG_PRINTLN("MQTT: normalized out-of-range observer settings before save");
 
   MQTTPrefsJsonFileStore store(fs);
@@ -1158,15 +1190,21 @@ bool CommonCLI::saveMQTTPrefs(FILESYSTEM* fs) {
     case MQTTPrefsAtomicStore::VerifiedImageResult::Committed:
       return true;
     case MQTTPrefsAtomicStore::VerifiedImageResult::BeginFailed:
+      _mqtt_save_fail_reason = (fs->exists("/mqtt.json.tmp") || fs->exists("/mqtt.json.bak"))
+          ? "stale /mqtt.json.tmp or .bak blocks save; reboot to recover"
+          : "cannot create /mqtt.json.tmp";
       MESH_DEBUG_PRINTLN("MQTT: atomic /mqtt.json save failed at begin; source preserved");
       break;
     case MQTTPrefsAtomicStore::VerifiedImageResult::WriteFailed:
+      _mqtt_save_fail_reason = "write failed (flash full?)";
       MESH_DEBUG_PRINTLN("MQTT: atomic /mqtt.json save failed during write; source preserved");
       break;
     case MQTTPrefsAtomicStore::VerifiedImageResult::FinishFailed:
+      _mqtt_save_fail_reason = "readback checksum mismatch";
       MESH_DEBUG_PRINTLN("MQTT: atomic /mqtt.json save failed during checksum verification; source preserved");
       break;
     case MQTTPrefsAtomicStore::VerifiedImageResult::VerifyFailed:
+      _mqtt_save_fail_reason = verify_oom ? "out of memory (verify)" : "verify reload failed";
       if (verify_oom) {
         MESH_DEBUG_PRINTLN("MQTT: no memory to validate /mqtt.json temp; source preserved");
       } else {
@@ -1174,13 +1212,16 @@ bool CommonCLI::saveMQTTPrefs(FILESYSTEM* fs) {
       }
       break;
     case MQTTPrefsAtomicStore::VerifiedImageResult::CleanupIndeterminate:
+      _mqtt_save_fail_reason = "rejected temp not removable";
       MESH_DEBUG_PRINTLN("MQTT: rejected /mqtt.json temp could not be removed and no primary outranks it; "
                          "recovery files preserved");
       break;
     case MQTTPrefsAtomicStore::VerifiedImageResult::CommitFailed:
+      _mqtt_save_fail_reason = "rename failed";
       MESH_DEBUG_PRINTLN("MQTT: atomic /mqtt.json save failed during rename; transaction rolled back");
       break;
     case MQTTPrefsAtomicStore::VerifiedImageResult::CommitIndeterminate:
+      _mqtt_save_fail_reason = "rename failed, not rolled back";
       MESH_DEBUG_PRINTLN("MQTT: atomic /mqtt.json save failed during rename and could not be rolled back; "
                          "recovery files preserved");
       break;
@@ -1776,6 +1817,12 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
       strcpy(reply, "Error: unsupported");
     };
   #if defined(USE_LR2021)
+  } else if (strcmp(config, "extra.sf off") == 0 || strcmp(config, "extra.sf 0") == 0) {
+    // RadioLib ignores an empty side-detector list, so the running radio keeps
+    // the old ones until it is reset at the next boot.
+    memset(_prefs->extra_sf, 0, sizeof(_prefs->extra_sf));
+    savePrefs();
+    strcpy(reply, "OK - extra SFs off, reboot to apply");
   } else if (memcmp(config, "extra.sf ", 9) == 0) {
     strcpy(tmp, &config[9]);
     const char *parts[4];

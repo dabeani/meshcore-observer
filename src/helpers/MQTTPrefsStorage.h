@@ -171,7 +171,24 @@ struct MQTTPrefs {
   uint8_t  poll_requests;         // also poll targets the analyzer asks for, default 0
   char     poll_pw[8][16];        // per target custom password; all zero unless pw mode is custom
   uint8_t  poll_limit;            // most targets polled, local first, then requested; default 8, valid 1..8
+
+  // Start the web config portal on the LAN automatically at boot, as soon as
+  // the selected network is up. Runtime only (absent from LegacyV1MQTTPrefs);
+  // the fresh-install value comes from WEBCONFIG_AUTOSTART_DEFAULT.
+  uint8_t webconfig_autostart;
+
+  // Per-slot spreading-factor routing (mqttN.sf, see MultiSF.h). Bit n = SFn,
+  // 0 = all. Runtime only, like webconfig_autostart.
+  uint16_t mqtt_slot_sf[MQTT_PREFS_SLOT_COUNT];
 };
+
+// Default for `webconfig.autostart`: ON. It applies to fresh installs, to nodes
+// whose saved settings predate the key, and when a stored value is invalid. An
+// operator turns it off per node (portal toggle / `set webconfig.autostart off`),
+// a build per env with -D WEBCONFIG_AUTOSTART_DEFAULT=0.
+#ifndef WEBCONFIG_AUTOSTART_DEFAULT
+#define WEBCONFIG_AUTOSTART_DEFAULT 1
+#endif
 
 static inline bool mqttNetworkSetupComplete(const MQTTPrefs* prefs) {
   return prefs != nullptr &&

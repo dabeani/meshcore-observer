@@ -43,6 +43,16 @@ mesh::Packet* PacketQueue::get(uint32_t now) {
   return top;
 }
 
+mesh::Packet* PacketQueue::peek(uint32_t now) const {
+  uint8_t min_pri = 0xFF;
+  mesh::Packet* best = NULL;
+  for (int j = 0; j < _num; j++) {
+    if ((int32_t)(_schedule_table[j] - now) > 0) continue;
+    if (_pri_table[j] < min_pri) { min_pri = _pri_table[j]; best = _table[j]; }   // same choice as get()
+  }
+  return best;
+}
+
 mesh::Packet* PacketQueue::removeByIdx(int i) {
   if (i < 0 || i >= _num) return NULL;  // invalid index
 

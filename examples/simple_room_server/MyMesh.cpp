@@ -1354,6 +1354,22 @@ bool MyMesh::startWebConfig(bool force_ap, char* reply) {
   return true;
 }
 
+// Boot-time portal start for `webconfig.autostart on`: once per boot, as soon
+// as the selected network is up, so `stop webconfig` sticks until a reboot.
+void MyMesh::maybeAutostartWebConfig() {
+  if (_wc_autostart_done || _webconfig) return;
+  if (_cli.getObserverPrefs()->webconfig_autostart == 0) {
+    _wc_autostart_done = true;
+    return;
+  }
+  if (!activeNetworkLink().isConnected()) return;   // retried until the link is up
+  _wc_autostart_done = true;
+  char wc_reply[160];
+  wc_reply[0] = 0;
+  startWebConfig(false, wc_reply);
+  Serial.println(wc_reply);
+}
+
 bool MyMesh::stopWebConfig(char* reply) {
   if (!_webconfig || !_webconfig->isRunning()) {
     strcpy(reply, "Err: webconfig not running");
@@ -1644,6 +1660,7 @@ void MyMesh::loop() {
   }
 
 #ifdef WITH_WEBCONFIG
+  maybeAutostartWebConfig();
   if (_webconfig) {
     _webconfig->tick(millis());
     if (!_webconfig->isRunning() && !_webconfig->isStopping()) {

@@ -15,6 +15,7 @@
 #include <helpers/CommonCLI.h>
 #include <helpers/NetworkLink.h>
 #include <helpers/MQTTPacketFilter.h>
+#include <helpers/MultiSF.h>
 #include <helpers/MQTTNeighborsPolicy.h>
 #include <helpers/MQTTPresets.h>
 #include <helpers/WebConfigKeys.h>
@@ -23,11 +24,80 @@
 
 #include "HttpPort80Lease.h"
 
+#include <Update.h>
+#include <esp_ota_ops.h>
+#include <esp_timer.h>
+#include <helpers/FirmwareImageCheck.h>
+
 #include "WebConfigHtml.h"
+#include "StatisticsService.h"   // empty unless WITH_STATISTICS
+#include "HomeService.h"         // empty unless WITH_HOME_ASSISTANT
 
 // Placeholder sent instead of stored secrets; POSTs carrying it are dropped
 // so an untouched password field never overwrites the stored value.
 static const char SECRET_SENTINEL[] = "********";
+
+// Board this build is for (variants/<name>), stamped by
+// scripts/generate_webconfig_html.py. Kept in the image as "ota-variant:<name>"
+// so a later upload of THIS build is recognised by FirmwareImageCheck.
+#ifndef WEBCONFIG_FW_VARIANT
+#define WEBCONFIG_FW_VARIANT ""
+#endif
+static const char wc_variant_tag[] = FW_VARIANT_TAG WEBCONFIG_FW_VARIANT;
+
+// The request currently writing into the OTA slot. Only touched on the
+// async_tcp task (body chunks, completion and disconnect all run there).
+static AsyncWebServerRequest* s_fw_owner = NULL;
+
+// Per-request upload state, malloc'd into req->_tempObject (freed with the request).
+struct FwUpload {
+  bool rejected;
+  bool started;
+  bool done;
+  bool force;
+  bool needs_force;
+  int code;
+  char error[160];
+  FirmwareImageCheck::Scan scan;
+};
+
+// Once Update.end(true) has switched the boot partition the node must reboot
+// into it, whatever happens to the portal session or the HTTP response after
+// that. A one-shot esp_timer does it independently of WebConfigServer::tick().
+static void fwRebootSoon() {
+  static esp_timer_handle_t timer = NULL;
+  if (timer == NULL) {
+    esp_timer_create_args_t args = {};
+    args.callback = [](void*) { esp_restart(); };
+    args.name = "wc_fw_reboot";
+    if (esp_timer_create(&args, &timer) != ESP_OK) timer = NULL;
+  }
+  // 2.5 s: long enough for the 200 response to reach the browser.
+  uint64_t wait_us = 2500000;
+#ifdef WITH_STATISTICS
+  StatisticsService::requestSave();
+  wait_us = 6000000;   // and for the main loop to write the statistics
+#endif
+  if (timer == NULL || esp_timer_start_once(timer, wait_us) != ESP_OK) {
+    delay(500);
+    esp_restart();
+  }
+}
+
+static void fwReject(AsyncWebServerRequest* req, FwUpload* up, int code, const char* why,
+                     bool needs_force = false) {
+  if (up->started && s_fw_owner == req) {
+    Update.abort();
+    s_fw_owner = NULL;
+  }
+  up->started = false;
+  up->rejected = true;
+  up->code = code;
+  up->needs_force = needs_force;
+  strncpy(up->error, why ? why : "upload failed", sizeof(up->error) - 1);
+  up->error[sizeof(up->error) - 1] = 0;
+  Serial.printf("WC: firmware upload refused: %s\n", up->error);
+}
 
 // The ESP hardware RNG has a continuous entropy source only while an RF block
 // is running. Ethernet LAN mode deliberately keeps Wi-Fi and Bluetooth down,
@@ -465,7 +535,7 @@ void WebConfigServer::finalizeTeardown() {
   _batch_reboot_armed = false;
   memset(_session_secret, 0, sizeof(_session_secret));
   _session_generation = 0;
-  _session_token[0] = 0;
+  _sessions.clear();
   _stats_json[0] = 0;
   _setup_code[0] = 0;
   _setup_reminder_at = 0;
@@ -734,8 +804,28 @@ void WebConfigServer::registerRoutes() {
   _server->on("/api/cli", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleCliPost); },
               NULL, collectBody);
   _server->on("/api/stats", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStats); });
+#ifdef WITH_STATISTICS
+  _server->on("/api/statistics", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatistics); });
+  _server->on("/api/spectrum", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleSpectrum); });
+  _server->on("/statistics.js", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatisticsUi); });
+#endif
+#ifdef WITH_HOME_ASSISTANT
+  HomeService::registerRoutes(_server);
+#endif
   _server->on("/api/scan", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleScan); });
   _server->on("/api/reboot", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleReboot); });
+  _server->on("/api/firmware", HTTP_POST,
+              [](AsyncWebServerRequest* r) {
+                // An installed image is reported as such even if the portal was
+                // stopped meanwhile: the reboot into it is already scheduled.
+                const FwUpload* up = (const FwUpload*)r->_tempObject;
+                if (up && up->done) {
+                  r->send(200, "application/json", "{\"ok\":true,\"reboot\":true}");
+                  return;
+                }
+                dispatchRequest(r, &WebConfigServer::handleFirmwareDone);
+              },
+              NULL, firmwareBody);
   _server->on("/api/portal/exit", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handlePortalExit); });
   _server->onNotFound([](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleNotFound); });
 }
@@ -753,22 +843,20 @@ void WebConfigServer::collectBody(AsyncWebServerRequest* req, uint8_t* data, siz
   if (req->_tempObject) memcpy((uint8_t*)req->_tempObject + index, data, len);
 }
 
+static String sessionCookie(AsyncWebServerRequest* req) {
+  if (!req->hasHeader("Cookie")) return String();
+  const String& cookies = req->getHeader("Cookie")->value();
+  int idx = cookies.indexOf("wcs=");
+  return idx < 0 ? String() : cookies.substring(idx + 4, idx + 4 + WebSessions::kTokenLen);
+}
+
 bool WebConfigServer::checkAuth(AsyncWebServerRequest* req) {
   _last_activity = millis();
   if (_mode == MODE_SETUP) return true;  // physical proximity implied, nothing configured
   if (_mode != MODE_LAN) return false;
-  if (!req->hasHeader("Cookie")) return false;
-  const String& cookies = req->getHeader("Cookie")->value();
-  int idx = cookies.indexOf("wcs=");
-  if (idx < 0 || (int)cookies.length() < idx + 4 + 32) return false;
-  String token = cookies.substring(idx + 4, idx + 4 + 32);
-  uint32_t now = millis();
+  String token = sessionCookie(req);
   WCLock lock(_mux);
-  if (_session_token[0] == 0) return false;
-  if ((uint32_t)(now - _session_last_seen) > WEBCONFIG_SESSION_TTL_MS) return false;
-  if (!fixedTimeEquals(token.c_str(), _session_token, 32)) return false;
-  _session_last_seen = now;  // sliding expiry
-  return true;
+  return _sessions.touch(token.c_str(), millis(), WEBCONFIG_SESSION_TTL_MS);  // sliding expiry
 }
 
 // ---------------------------------------------------------------------------
@@ -794,7 +882,7 @@ void WebConfigServer::handleStatus(AsyncWebServerRequest* req) {
   if (_mode == MODE_OFF) { req->send(503); return; }
   bool authed = checkAuth(req);
 
-  DynamicJsonDocument doc(640);
+  DynamicJsonDocument doc(704);
   doc["mode"] = (_mode == MODE_SETUP) ? "setup" : "lan";
   doc["auth"] = authed;
   doc["needs_setup"] = !mqttNetworkSetupComplete(_obs);
@@ -833,6 +921,12 @@ void WebConfigServer::handleStatus(AsyncWebServerRequest* req) {
     }
     doc["board_cmds"] = board_cmds;
   }
+#ifdef WITH_STATISTICS
+  doc["statistics"] = StatisticsService::available();
+#endif
+#ifdef WITH_HOME_ASSISTANT
+  doc["smart_home"] = true;
+#endif
   doc["uptime_s"] = millis() / 1000;
   doc["runtime_slots"] = RUNTIME_MQTT_SLOTS;
   doc["max_slots"] = MAX_MQTT_SLOTS;
@@ -843,6 +937,13 @@ void WebConfigServer::handleStatus(AsyncWebServerRequest* req) {
   // batch's fixed slot, so the cap is MAX_BATCH — reported rather than
   // duplicated in the page, which cannot know how this build was sized.
   doc["max_cmds"] = MAX_BATCH;
+  // The page shows the WiFi settings card only where a WiFi station exists.
+  doc["has_wifi"] = true;
+  // Firmware upload: the page offers it only where this is true, and names the
+  // board the uploaded image must be built for.
+  doc["fw_upload"] = (_mode == MODE_LAN);   // never on the open setup AP
+  const char* volatile variant_tag = wc_variant_tag;   // volatile: keep the tag in the image
+  doc["variant"] = variant_tag + sizeof(FW_VARIANT_TAG) - 1;
 
   AsyncResponseStream* res = req->beginResponseStream("application/json");
   serializeJson(doc, *res);
@@ -900,8 +1001,7 @@ void WebConfigServer::handleLogin(AsyncWebServerRequest* req) {
   memset(token_bytes, 0, sizeof(token_bytes));
   {
     WCLock lock(_mux);
-    memcpy(_session_token, session_token, sizeof(_session_token));
-    _session_last_seen = now;
+    _sessions.add(session_token, now, WEBCONFIG_SESSION_TTL_MS);
   }
 
   AsyncWebServerResponse* res = req->beginResponse(200, "application/json", "{\"ok\":true}");
@@ -913,9 +1013,10 @@ void WebConfigServer::handleLogin(AsyncWebServerRequest* req) {
 
 void WebConfigServer::handleLogout(AsyncWebServerRequest* req) {
   if (_mode == MODE_OFF) { req->send(503); return; }
+  String token = sessionCookie(req);
   {
     WCLock lock(_mux);
-    _session_token[0] = 0;
+    _sessions.remove(token.c_str());
   }
   AsyncWebServerResponse* res = req->beginResponse(200, "application/json", "{\"ok\":true}");
   res->addHeader("Set-Cookie", "wcs=; Max-Age=0; Path=/");
@@ -937,6 +1038,11 @@ void WebConfigServer::handleConfigGet(AsyncWebServerRequest* req) {
     radio["bw"] = (double)roundf(_prefs->bw * 100.0f) / 100.0;
     radio["sf"] = _prefs->sf;
     radio["cr"] = _prefs->cr;
+#ifdef WITH_MULTI_SF
+    char sf_text[MultiSF::kTextSize];   // the page shows its Multi SF fields only if this is present
+    MultiSF::formatExtra(_prefs->extra_sf, sf_text);
+    radio["extra_sf"] = sf_text;
+#endif
     radio["tx"] = _prefs->tx_power_dbm;
     radio["af"] = _prefs->airtime_factor;
     radio["rxdelay"] = _prefs->rx_delay_base;
@@ -996,6 +1102,9 @@ void WebConfigServer::handleConfigGet(AsyncWebServerRequest* req) {
     mqtt["snmp"] = (bool)_obs->snmp_enabled;
     mqtt["snmp_community"] = (const char*)_obs->snmp_community;
 
+    JsonObject webconfig = doc.createNestedObject("webconfig");
+    webconfig["autostart"] = (bool)_obs->webconfig_autostart;
+
     JsonArray slots = mqtt.createNestedArray("slots");
     for (int i = 0; i < MAX_MQTT_SLOTS; i++) {
       JsonObject s = slots.createNestedObject();
@@ -1009,6 +1118,10 @@ void WebConfigServer::handleConfigGet(AsyncWebServerRequest* req) {
       s["audience"] = (const char*)_obs->mqtt_slot_audience[i];
       s["iata"] = (const char*)_obs->mqtt_slot_iata[i];
       s["neighbors"] = mqttNeighborsModeName(_obs->mqtt_slot_neighbors[i]);
+#ifdef WITH_MULTI_SF
+      MultiSF::format(_obs->mqtt_slot_sf[i], sf_text);
+      s["sf"] = sf_text;
+#endif
       char filter_text[MQTTPacketFilter::kFilterTextSize];
       if (MQTTPacketFilter::format(_obs->mqtt_slot_packet_filter[i],
                                    filter_text, sizeof(filter_text))) {
@@ -1630,6 +1743,208 @@ void WebConfigServer::handleNotFound(AsyncWebServerRequest* req) {
     return;
   }
   req->send(404);
+}
+
+// ---------------------------------------------------------------------------
+// Firmware upload (POST /api/firmware, raw .bin body, optional ?force=1).
+// Same transport as ElegantOTA's `start ota`, but behind the portal's login and
+// with image checks before anything can boot: Update writes the inactive slot
+// as bytes arrive, and only Update.end(true) - after every check passed - makes
+// it the boot partition. Any failure aborts and leaves the running image booting.
+// ---------------------------------------------------------------------------
+
+void WebConfigServer::firmwareBody(AsyncWebServerRequest* req, uint8_t* data, size_t len,
+                                   size_t index, size_t total) {
+  WebConfigServer* target = NULL;
+  portENTER_CRITICAL(&s_wc_route_mux);
+  if (_active != NULL) {
+    target = _active;
+    target->_handler_refs++;
+  }
+  portEXIT_CRITICAL(&s_wc_route_mux);
+  if (target == NULL) {
+    // Portal stopped mid-upload: never leave a half-written slot claimed, and
+    // make sure this request's later chunks can never write into another one.
+    if (s_fw_owner == req) {
+      Update.abort();
+      s_fw_owner = NULL;
+    }
+    FwUpload* up = (FwUpload*)req->_tempObject;
+    if (up) {
+      up->started = false;
+      up->rejected = true;
+      up->code = 503;
+      strcpy(up->error, "the portal was stopped during the upload");
+    }
+    return;
+  }
+  target->handleFirmwareChunk(req, data, len, index, total);
+  portENTER_CRITICAL(&s_wc_route_mux);
+  if (target->_handler_refs > 0) target->_handler_refs--;
+  portEXIT_CRITICAL(&s_wc_route_mux);
+}
+
+void WebConfigServer::handleFirmwareChunk(AsyncWebServerRequest* req, uint8_t* data, size_t len,
+                                          size_t index, size_t total) {
+  FwUpload* up = (FwUpload*)req->_tempObject;
+  if (index == 0) {
+    if (up == NULL) {
+      up = (FwUpload*)calloc(1, sizeof(FwUpload));
+      req->_tempObject = up;
+      if (up == NULL) return;   // completion answers 503
+    }
+    const char* why = NULL;
+    int code = 400;
+    if (_mode != MODE_LAN) {
+      why = "firmware upload is only available on the LAN portal, not the setup AP";
+      code = 403;
+    } else if (!checkAuth(req)) {
+      why = "auth";
+      code = 401;
+    } else if (s_fw_owner != NULL || Update.isRunning()) {
+      why = "another firmware update is in progress";
+      code = 409;
+    } else if (total == 0) {
+      why = "empty upload";
+    } else {
+      // The image header is checked once its 16 bytes have arrived (below): the
+      // first body chunk can be only a few bytes long.
+      const esp_partition_t* slot = esp_ota_get_next_update_partition(NULL);
+      if (slot == NULL) {
+        why = "this partition table has no OTA slot; flash over USB";
+      } else if (total > slot->size) {
+        static char too_big[96];
+        snprintf(too_big, sizeof(too_big), "image is %u bytes, the OTA slot holds %u",
+                 (unsigned)total, (unsigned)slot->size);
+        why = too_big;
+        code = 413;
+      } else if (!Update.begin(total, U_FLASH)) {
+        why = Update.errorString();
+        code = 500;
+      }
+    }
+    if (why) {
+      fwReject(req, up, code, why);
+      return;
+    }
+    up->started = true;
+    up->force = req->hasParam("force");
+    s_fw_owner = req;
+    req->onDisconnect([req]() {
+      if (s_fw_owner == req) {
+        Update.abort();
+        s_fw_owner = NULL;
+        Serial.println("WC: firmware upload aborted (client disconnected)");
+      }
+    });
+    Serial.printf("WC: firmware upload started, %u bytes%s\n", (unsigned)total,
+                  up->force ? " (forced)" : "");
+  }
+  if (up == NULL || up->rejected || !up->started) return;
+  if (s_fw_owner != req) {
+    // Lost ownership (aborted elsewhere): never touch the shared Update object.
+    up->started = false;
+    up->rejected = true;
+    up->code = 409;
+    strcpy(up->error, "upload was aborted");
+    return;
+  }
+  _last_activity = millis();
+
+  const bool header_was_complete = FirmwareImageCheck::headerComplete(up->scan);
+  FirmwareImageCheck::observe(up->scan, data, len, index);
+  if (!header_was_complete && FirmwareImageCheck::headerComplete(up->scan)) {
+    const char* bad = NULL;
+#ifdef CONFIG_IDF_FIRMWARE_CHIP_ID
+    bad = FirmwareImageCheck::checkHeader(up->scan.head, up->scan.head_len,
+                                          (uint16_t)CONFIG_IDF_FIRMWARE_CHIP_ID);
+#else
+    if (up->scan.head[0] != FirmwareImageCheck::kImageMagic) bad = "not an ESP32 firmware image (.bin)";
+#endif
+    if (bad) {
+      fwReject(req, up, 400, bad);
+      return;
+    }
+  }
+  if (FirmwareImageCheck::isMergedImage(up->scan)) {
+    fwReject(req, up, 400,
+             "this is a merged image (*-merged.bin); upload the plain firmware .bin instead");
+    return;
+  }
+  if (Update.write(data, len) != len) {
+    fwReject(req, up, 500, Update.errorString());
+    return;
+  }
+  FirmwareImageCheck::feed(up->scan, data, len);
+  if (index + len < total) return;
+
+  if (!FirmwareImageCheck::headerComplete(up->scan)) {
+    fwReject(req, up, 400, "upload too short to be a firmware image");
+    return;
+  }
+  // Whole image written: decide before it may boot.
+  OtaCompat own = {0, 0};
+  const char* volatile own_compat = ota_compat_tag;   // volatile: keep the tag in the image
+  ota_compat_parse(own_compat + sizeof(OTA_COMPAT_TAG) - 1, &own);
+  const char* volatile own_variant_tag = wc_variant_tag;
+  const char* own_variant = own_variant_tag + sizeof(FW_VARIANT_TAG) - 1;
+  const FirmwareImageCheck::Verdict verdict =
+      FirmwareImageCheck::decide(up->scan, own, own_variant);
+  if (!FirmwareImageCheck::mayFlash(verdict, up->force)) {
+    char why[160];
+    switch (verdict) {
+      case FirmwareImageCheck::Verdict::IncompatibleState:
+        snprintf(why, sizeof(why),
+                 "image is older than this node's settings format (gen %d < %d) or drops a "
+                 "network it uses; its settings may be reset", up->scan.compat.gen, own.gen);
+        break;
+      case FirmwareImageCheck::Verdict::WrongVariant:
+        snprintf(why, sizeof(why), "image is built for '%s', this node is '%s'",
+                 up->scan.variant, own_variant);
+        break;
+      default:
+        snprintf(why, sizeof(why),
+                 "image carries no observer build tags (stock MeshCore or an older observer "
+                 "build), so its board cannot be verified");
+        break;
+    }
+    fwReject(req, up, 409, why, true);
+    return;
+  }
+  if (!Update.end(true)) {
+    fwReject(req, up, 500, Update.errorString());
+    return;
+  }
+  up->done = true;
+  s_fw_owner = NULL;
+  Serial.println("WC: firmware written and verified; rebooting into it");
+  fwRebootSoon();
+}
+
+void WebConfigServer::handleFirmwareDone(AsyncWebServerRequest* req) {
+  FwUpload* up = (FwUpload*)req->_tempObject;
+  if (_mode == MODE_OFF && !(up && up->done)) { req->send(503); return; }
+  if (up == NULL) {
+    if (!checkAuth(req)) { req->send(401, "application/json", "{\"error\":\"auth\"}"); return; }
+    req->send(400, "application/json", "{\"error\":\"no firmware in request\"}");
+    return;
+  }
+  if (up->done) {
+    // The reboot is already scheduled (fwRebootSoon) and does not depend on
+    // this response or on the session.
+    req->send(200, "application/json", "{\"ok\":true,\"reboot\":true}");
+    return;
+  }
+  if (!up->rejected) {
+    // The body ended short of Content-Length (client went away mid-upload).
+    fwReject(req, up, 400, "upload incomplete");
+  }
+  StaticJsonDocument<256> ed;
+  ed["error"] = (const char*)up->error;
+  if (up->needs_force) ed["force"] = true;
+  String out;
+  serializeJson(ed, out);
+  req->send(up->code ? up->code : 400, "application/json", out);
 }
 
 #endif  // ESP_PLATFORM && WITH_MQTT_BRIDGE

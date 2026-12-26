@@ -23,6 +23,11 @@
 // No persisted state: everything here is RAM-only, so prefs-file layouts
 // (fleet-critical) are untouched.
 
+#if defined(WITH_MQTT_BRIDGE) && !defined(ESP_PLATFORM)
+// nRF52 + RAK13800 Ethernet observers: the same portal over the W5100S.
+#include "helpers/nrf52/WebConfigServerEth.h"
+#endif
+
 #if defined(ESP_PLATFORM) && defined(WITH_MQTT_BRIDGE)
 
 #define WITH_WEBCONFIG 1
@@ -31,6 +36,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <helpers/WebConfigBatch.h>
+#include <helpers/WebSessions.h>
 
 class AsyncWebServer;
 class AsyncWebServerRequest;
@@ -170,11 +176,10 @@ private:
   char _batch_reqid[24] = {0};
   BatchEntry _batch[MAX_BATCH];
 
-  // LAN-mode session (single slot; new login evicts the old session)
+  // LAN-mode logins
   uint8_t _session_secret[32] = {0};
   uint32_t _session_generation = 0;
-  char _session_token[33] = {0};
-  uint32_t _session_last_seen = 0;
+  WebSessions _sessions;
   uint32_t _setup_reminder_at = 0;
   uint8_t _login_fails = 0;
   uint32_t _login_lock_until = 0;
@@ -220,6 +225,13 @@ private:
   bool checkAuth(AsyncWebServerRequest* req);
   static void collectBody(AsyncWebServerRequest* req, uint8_t* data, size_t len,
                           size_t index, size_t total);
+  // Firmware upload (POST /api/firmware): raw .bin body streamed into the
+  // inactive OTA slot on the async_tcp task, checked by FirmwareImageCheck.h.
+  static void firmwareBody(AsyncWebServerRequest* req, uint8_t* data, size_t len,
+                           size_t index, size_t total);
+  void handleFirmwareChunk(AsyncWebServerRequest* req, uint8_t* data, size_t len,
+                           size_t index, size_t total);
+  void handleFirmwareDone(AsyncWebServerRequest* req);
 
   void handleRoot(AsyncWebServerRequest* req);
   void handleStatus(AsyncWebServerRequest* req);
@@ -231,6 +243,11 @@ private:
   void handleCliPost(AsyncWebServerRequest* req);
   void handleCliResult(AsyncWebServerRequest* req);
   void handleStats(AsyncWebServerRequest* req);
+#ifdef WITH_STATISTICS   // bodies in StatisticsService.cpp
+  void handleStatistics(AsyncWebServerRequest* req);
+  void handleStatisticsUi(AsyncWebServerRequest* req);
+  void handleSpectrum(AsyncWebServerRequest* req);
+#endif
   void handleScan(AsyncWebServerRequest* req);
   void handlePresets(AsyncWebServerRequest* req);
   void handleReboot(AsyncWebServerRequest* req);

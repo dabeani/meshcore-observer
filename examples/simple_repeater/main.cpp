@@ -14,7 +14,7 @@
 #endif
 
 StdRNG fast_rng;
-SimpleMeshTables tables;
+NodeMeshTables tables;   // see helpers/MultiSFMeshTables.h
 
 MyMesh the_mesh(board, radio_driver, *new ArduinoMillis(), fast_rng, rtc_clock, tables);
 
@@ -186,6 +186,11 @@ void loop() {
 
 #ifdef ETHERNET_ENABLED
   ethernet_loop_maintain();
+#if defined(WITH_MQTT_BRIDGE) && !defined(ESP_PLATFORM)
+  // DHCP runs in the EthernetCLI task; the MQTT bridge must not touch the
+  // W5100S until it has finished.
+  MQTTBridge::setNetworkReady(ethernet_running);
+#endif
   if (ethernet_read_line(ethernet_command, sizeof(ethernet_command))) {
     char reply[160];
     reply[0] = 0;
