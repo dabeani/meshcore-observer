@@ -203,3 +203,22 @@ async def test_panel_needs_admin_to_change(hass, entry, hass_ws_client, hass_rea
     ws = await hass_ws_client(hass, hass_read_only_access_token)
     await ws.send_json_auto_id({"type": "meshcore_observer/set", "entry_id": entry.entry_id, "name": "led", "value": "off"})
     assert (await ws.receive_json())["error"]["code"] == "unauthorized"
+
+
+async def test_icon_and_logo(hass, entry, hass_ws_client, hass_client):
+    """Home Assistant 2026.3 and newer takes them from the folder brand/."""
+    import struct
+    from pathlib import Path
+    from homeassistant.setup import async_setup_component
+    import custom_components.meshcore_observer as integration
+    assert await async_setup_component(hass, "brands", {})
+    ws, web = await hass_ws_client(hass), await hass_client()
+    await ws.send_json_auto_id({"type": "brands/access_token"})
+    token = (await ws.receive_json())["result"]["token"]
+    folder = Path(integration.__file__).parent / "brand"
+    for name, height in (("icon.png", 256), ("icon@2x.png", 512), ("logo.png", 256), ("logo@2x.png", 512), ("dark_logo.png", 256), ("dark_logo@2x.png", 512)):
+        r = await web.get(f"/api/brands/integration/{DOMAIN}/{name}", params={"token": token})
+        data = await r.read()
+        assert r.status == 200 and data == (folder / name).read_bytes(), name
+        w, h = struct.unpack(">II", data[16:24])
+        assert h == height and (w == h) == name.startswith("icon"), name
