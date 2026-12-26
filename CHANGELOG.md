@@ -11,6 +11,7 @@ upstream MeshCore `dev` branch, which generally pulls in a new MeshCore software
 ### December 2026
 
 - **Fix** — With extra spreading factors set, a repeater repeats each packet only on the SF it arrived on and answers on the SF of the request; before, everything went out on the main SF, which carried traffic from one SF to another  <sub>2026-12-25</sub>
+- **New** — Home Assistant: choose for each repeater which users may open the MeshCore page (integration 1.2.0)  <sub>2026-12-26</sub>
 - **New** — Icon and logo for the Home Assistant integration (1.1.1), drawn by `scripts/home_assistant_brand.py`  <sub>2026-12-26</sub>
 - **New** — Page in the sidebar of Home Assistant with the same Statistics views as the web portal (integration 1.1.0); `/api/home` now also has `part=flows` and the position of the node  <sub>2026-12-26</sub>
 - **New** — Up to 8 browsers can be signed in to the web portal at once; a new login no longer ends the others  <sub>2026-12-25</sub>

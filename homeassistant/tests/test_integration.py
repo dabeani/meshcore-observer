@@ -222,3 +222,45 @@ async def test_icon_and_logo(hass, entry, hass_ws_client, hass_client):
         assert r.status == 200 and data == (folder / name).read_bytes(), name
         w, h = struct.unpack(">II", data[16:24])
         assert h == height and (w == h) == name.startswith("icon"), name
+
+
+async def test_page_for_chosen_users(hass, entry, hass_ws_client, hass_read_only_access_token, hass_read_only_user, hass_access_token):
+    admin, guest = await hass_ws_client(hass, hass_access_token), await hass_ws_client(hass, hass_read_only_access_token)
+
+    async def ask(ws, **msg):
+        await ws.send_json_auto_id(msg)
+        return await ws.receive_json()
+
+    async def sees(ws):
+        """In the sidebar, in the list, and the data itself."""
+        panel = "meshcore-observer" in (await ask(ws, type="get_panels"))["result"]
+        nodes = bool((await ask(ws, type="meshcore_observer/nodes"))["result"])
+        data = await ask(ws, type="meshcore_observer/get", entry_id=entry.entry_id, part="live")
+        assert data["success"] or data["error"]["code"] == "unauthorized"
+        assert panel == nodes == data["success"]
+        return panel
+
+    async def choose(**options):
+        o = await hass.config_entries.options.async_init(entry.entry_id)
+        r = await hass.config_entries.options.async_configure(o["flow_id"], options)
+        await hass.async_block_till_done()
+        assert r["type"] == "create_entry"
+    updates = []
+    hass.bus.async_listen("panels_updated", updates.append)
+    assert await sees(admin) and await sees(guest)                   # as before the option existed
+    await choose(page_all=False)
+    assert updates and await sees(admin) and not await sees(guest)
+    await choose(page_all=False, page_users=[hass_read_only_user.id])
+    assert await sees(admin) and await sees(guest)
+    assert (await ask(guest, type="meshcore_observer/set", entry_id=entry.entry_id, name="led", value="off"))["error"]["code"] == "unauthorized"
+    # everyone and single users together: the dialog explains instead of ignoring the choice
+    o = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(o["flow_id"], {"page_all": True, "page_users": [hass_read_only_user.id]})
+    assert r["errors"] == {"page_users": "all_or_chosen"}
+    hass.config_entries.options.async_abort(o["flow_id"])
+    # a deleted user does not block the dialog
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "page_users": ["gone"]})
+    await choose(page_all=False)
+    assert entry.options["page_users"] == [] and not await sees(guest)
+    await choose(page_all=True)
+    assert await sees(guest)
