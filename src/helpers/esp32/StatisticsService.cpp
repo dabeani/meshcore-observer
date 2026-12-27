@@ -223,8 +223,8 @@ static void savePiece() {
 void loop() {
   if (!s_c) return;
   if (s_save_asked) {
-    s_save_asked = false;
     saveNow();
+    s_save_asked = false;                // only now: the restart after an upload waits for it
     return;
   }
   uint32_t ms = millis();
@@ -243,7 +243,8 @@ void saveNow() {
   while (s_out) savePiece();
 }
 
-void requestSave() { s_save_asked = true; }
+void requestSave() { if (s_c) s_save_asked = true; }
+bool savePending() { return s_save_asked; }
 
 // ---- web ----
 

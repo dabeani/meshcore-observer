@@ -68,7 +68,16 @@ static void fwRebootSoon() {
   static esp_timer_handle_t timer = NULL;
   if (timer == NULL) {
     esp_timer_create_args_t args = {};
+#ifdef WITH_STATISTICS
+    // Wait until the main loop has written the statistics, but not for ever.
+    args.callback = [](void*) {
+      static uint8_t tries = 0;
+      if (StatisticsService::savePending() && ++tries < 60 && esp_timer_start_once(timer, 500000) == ESP_OK) return;
+      esp_restart();
+    };
+#else
     args.callback = [](void*) { esp_restart(); };
+#endif
     args.name = "wc_fw_reboot";
     if (esp_timer_create(&args, &timer) != ESP_OK) timer = NULL;
   }
@@ -76,7 +85,6 @@ static void fwRebootSoon() {
   uint64_t wait_us = 2500000;
 #ifdef WITH_STATISTICS
   StatisticsService::requestSave();
-  wait_us = 6000000;   // and for the main loop to write the statistics
 #endif
   if (timer == NULL || esp_timer_start_once(timer, wait_us) != ESP_OK) {
     delay(500);

@@ -33,6 +33,7 @@ void onSample(uint32_t now, int noise, uint16_t batt_mv, uint32_t tx_air_total, 
 void loop();                         // saves once an hour, a small piece per call
 void saveNow();                      // main loop only; done by itself before an orderly reboot
 void requestSave();                  // from any task: the main loop saves at once
+bool savePending();                  // a requested save is not finished yet
 
 // One answer to /api/statistics, produced while it is sent. Only when available().
 class Reply {

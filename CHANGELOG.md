@@ -10,6 +10,7 @@ upstream MeshCore `dev` branch, which generally pulls in a new MeshCore software
 
 ### December 2026
 
+- **Fix** — After a firmware upload in the web portal, the node restarts only when the statistics are saved completely; before, it could restart in the middle of it and lose up to an hour  <sub>2026-12-27</sub>
 - **New** — Statistics tab: one switch at the top shows every view for all spreading factors together or for a single one. Nodes, relays, sending, repeating, crossing packets and the reasons for not repeating are now counted per SF as well; statistics collected so far are kept. Home Assistant has the same switch (integration 1.3.0)  <sub>2026-12-27</sub>
 - **Fix** — With extra spreading factors set, a repeater repeats each packet only on the SF it arrived on and answers on the SF of the request; before, everything went out on the main SF, which carried traffic from one SF to another  <sub>2026-12-25</sub>
 - **New** — Home Assistant: choose for each repeater which users may open the MeshCore page (integration 1.2.0)  <sub>2026-12-26</sub>
