@@ -22,7 +22,7 @@ struct Fixture : ::testing::Test {
     c->onPacket(t, p);
   }
   void tx(uint32_t t, std::vector<uint8_t> payload, std::vector<uint8_t> path = {}, uint8_t sf = 8, uint8_t type = 5) {
-    Packet p{true, type, true, 1, (uint8_t)path.size(), path.data(), payload.data(), (uint16_t)payload.size(), 40, 0, 0, sf, ms, 0};
+    Packet p{true, type, true, 1, (uint8_t)path.size(), path.data(), payload.data(), (uint16_t)payload.size(), 40, 0, 0, sf, ms, 90};
     c->onPacket(t, p);
   }
   void advert(uint32_t t, uint8_t id, uint8_t hops, const char* name, uint8_t type = 2, bool loc = true, bool shared = false) {
@@ -30,6 +30,13 @@ struct Fixture : ::testing::Test {
     std::vector<uint8_t> payload{id, (uint8_t)t, (uint8_t)(t >> 8)};
     rx(t, payload, std::vector<uint8_t>(hops, 0xAA), 12, 4);
     c->onAdvert(t, key, type, name, loc, 47260000, 11390000, hops, shared, payload.data(), payload.size());
+  }
+  // An advert of node id, received on sf.
+  void onSf(uint32_t t, uint8_t id, uint8_t sf, uint8_t hops, int snr4) {
+    uint8_t key[32] = {id, 1, 2, 3, 4, 5, 6, 7};
+    std::vector<uint8_t> payload{id, (uint8_t)t, (uint8_t)(t >> 8)};
+    rx(t, payload, std::vector<uint8_t>(hops, 0xAA), snr4, 4, true, sf);
+    c->onAdvert(t, key, 2, "n", false, 0, 0, hops, false, payload.data(), payload.size(), sf);
   }
   // chunk: how much the web server has room for at a time.
   std::string text(Part part, uint32_t now = T, uint32_t since = 0, size_t chunk = 1000) {
@@ -197,6 +204,20 @@ TEST_F(Fixture, WorstCaseFits) {
     Hour& h = c->d.hours[(T / 3600 - i) % kHours];
     h.id = T / 3600 - i; h.rep = h.rep_first = h.rep_picked = 0xFFFF; for (auto& v : h.rx) v = 0xFFFF;
   }
+  if (kSplit) {
+  for (int i = 0; i < kMaxNodes; i++) {
+    NodeSplit& x = c->d.node_sf[i]; memcpy(x.key, c->d.nodes[i].key, 8);
+    for (auto& v : x.sf) { v.first = v.last = v.last_direct = v.adverts = v.direct = M; v.rssi = -120; v.hops = 64; v.snr4 = v.best_snr4 = -79; v.spark_n = kSpark; for (auto& q : v.spark) q = -100; }
+  }
+  for (int i = 0; i < kMaxRelays; i++) {
+    RelaySplit& x = c->d.relay_sf[i]; memcpy(x.hash, c->d.relays[i].hash, 3); x.hash_size = 3;
+    for (auto& v : x.sf) { v.last = M; v.best_snr4 = -79; for (int k = 0; k < kDays; k++) { v.n[k] = 0xFFFF; v.snr4_sum[k] = -80 * 65535; } }
+  }
+  for (int i = 0; i < kSlots; i++) { SlotSplit& x = c->d.slot_sf[i]; x.id = c->d.slots[i].id; for (int k = 0; k < kLanes; k++) { x.tx[k] = 0xFFFF; x.tx_air_ms[k] = 999999; } }
+  for (int i = 0; i < kHours; i++) { HourSplit& x = c->d.hour_sf[i]; x.id = c->d.hours[i].id; for (int k = 0; k < kLanes; k++) x.rep[k] = x.first[k] = x.picked[k] = 0xFFFF; }
+  for (int i = 0; i < kDays; i++) { FateSplit& x = c->d.fate_sf[i]; x.id = T / 86400 - i; for (auto& a : x.n) for (auto& v : a) v = M; }
+  }
+  for (int k = 0; k < kLanes; k++) c->d.split.floods[k] = c->d.split.crossed[k] = M;
   for (int i = 0; i < kEvents; i++) rx(T, {(uint8_t)i, 7}, std::vector<uint8_t>(48, 0xAB), -76, 15, true, 12, 3);
   for (auto& f : c->flows) if (f.id) { f.t = M; f.copies = f.len = 0xFFFF; f.n_rep = 4; f.key[0] = 1; for (auto& r : f.rep) { r.ms = M; r.sf = 12; r.hops = 64; } }
   for (Part part : {LIVE, NODES, HISTORY, FLOWS}) {
@@ -352,15 +373,23 @@ TEST_F(Fixture, CopiesShareARingAndTheOldestGiveWay) {
 }
 
 TEST_F(Fixture, CountsWhyPacketsWereNotRepeated) {
-  c->onDecision(5, REPEATED);                               // clock not set: no day to count it on
-  for (int day = 0; day < 9; day++) for (int i = 0; i <= day; i++) c->onDecision(T + day * 86400, MAX_UNSCOPED);
-  c->onDecision(T + 8 * 86400, REPEATED);
+  c->onDecision(5, REPEATED, 8);                               // clock not set: no day to count it on
+  for (int day = 0; day < 9; day++) for (int i = 0; i <= day; i++) c->onDecision(T + day * 86400, MAX_UNSCOPED, 7 + i % 2);
+  c->onDecision(T + 8 * 86400, REPEATED, 7);
   auto j = json(LIVE, T + 8 * 86400); auto f = j["fate"];
   ASSERT_EQ((size_t)kDays, f.size());
   for (JsonArray x : f.as<JsonArray>()) {
     ASSERT_EQ((size_t)kDecisions + 1, x.size());
     const int day = x[0].as<int>() - (int)(T / 86400);
     EXPECT_EQ(day + 1, x[1 + MAX_UNSCOPED]); EXPECT_EQ(day == 8, x[1 + REPEATED]);
+  }
+  if (kSplit) {
+  auto g = j["fates"]; int per[2] = {0, 0}, rep[2] = {0, 0};     // the same, SF by SF
+  for (JsonArray x : g.as<JsonArray>()) {
+    ASSERT_EQ((size_t)kDecisions + 2, x.size());
+    per[x[1].as<int>() - 7] += x[2 + MAX_UNSCOPED].as<int>(); rep[x[1].as<int>() - 7] += x[2 + REPEATED].as<int>();
+  }
+  EXPECT_EQ(3 + 4 + 5 + 6 + 7 + 8 + 9, per[0] + per[1]); EXPECT_EQ(23, per[0]); EXPECT_EQ(1, rep[0]); EXPECT_EQ(0, rep[1]);
   }
   EXPECT_EQ(0u, json(LIVE, T + 30 * 86400)["fate"].size());  // too old to say anything
 }
@@ -372,8 +401,11 @@ TEST(Password, IsRated) {
 }
 
 TEST_F(Fixture, FileKeepsEverything) {
-  c->onDecision(T, LOOP);
+  c->onDecision(T, LOOP, 8);
   for (uint8_t i = 0; i < 60; i++) { advert(T + i * 700, i, i % 4, "name"); rx(T + i * 700, {i, 9}, {0x10, i}, i, 5, true, 7 + i % 2); }
+  for (uint8_t i = 0; i < 5; i++) { onSf(T + 50000, i, 9, 0, 8); rx(T + 50001, {i, 10}, {0x10, i}, i, 5, true, 9); }
+  tx(T + 50002, {1, 10}, {0x10, 1, 0xEE}, 9);
+  EXPECT_EQ(kSplit, !json(NODES, T + 50002)["nodes"][0]["s"].isNull());
   Memory m; std::vector<uint8_t> b(1024);
   FileWriter w(*c, 7);
   while (size_t n = w.read(*c, b.data(), b.size())) m.s.append((char*)b.data(), n);
@@ -420,4 +452,92 @@ TEST_F(Fixture, KeepsTheNumbersFromBeforeAChange) {
   EXPECT_EQ(T + 180, back->d.changes[0].t);
   for (int i = 0; i < 20; i++) { v[TX_DELAY]++; c->onSettings(T + 300 + i, v); }
   EXPECT_EQ((size_t)kChanges, json(LIVE)["changes"].size());
+}
+
+TEST_F(Fixture, NodesHeardOnTwoSfsAreKeptApart) {
+  if (!kSplit) GTEST_SKIP();
+  onSf(T, 1, 7, 0, 20); onSf(T + 10, 1, 7, 0, 28); onSf(T + 20, 2, 7, 0, 4);
+  EXPECT_TRUE(json(NODES)["nodes"][0]["s"].isNull());       // one SF: everything is about that one
+  onSf(T + 100, 1, 8, 0, -8); onSf(T + 200, 1, 8, 3, 40);
+  auto check = [&]() {
+    auto j = json(NODES); auto n = j["nodes"][0]; auto s = n["s"];
+    EXPECT_TRUE(j["nodes"][1]["s"].isNull());
+    ASSERT_EQ(2u, s.size()); EXPECT_EQ(4, n["c"]);
+    EXPECT_EQ(7, s[0][0]); EXPECT_EQ(T, s[0][1]); EXPECT_EQ(T + 10, s[0][2]); EXPECT_EQ(2, s[0][3]); EXPECT_EQ(2, s[0][5]); EXPECT_FLOAT_EQ(7, s[0][7]); EXPECT_EQ(2u, s[0][10].size());
+    EXPECT_EQ(8, s[1][0]); EXPECT_EQ(T + 100, s[1][1]); EXPECT_EQ(T + 200, s[1][2]); EXPECT_EQ(2, s[1][3]); EXPECT_EQ(3, s[1][4]); EXPECT_EQ(1, s[1][5]);
+    EXPECT_EQ(T + 100, s[1][6]); EXPECT_FLOAT_EQ(-2, s[1][7]); EXPECT_FLOAT_EQ(-2, s[1][8]);
+  };
+  check();
+  // The slot goes to another node: the old numbers per SF must not show up there.
+  uint8_t other[32] = {99}; memcpy(c->d.nodes[0].key, other, 8);
+  EXPECT_TRUE(json(NODES)["nodes"][0]["s"].isNull());
+}
+
+TEST_F(Fixture, TheSameAdvertOnTwoSfsCountsOnBoth) {        // same hops: told apart by the SF
+  if (!kSplit) GTEST_SKIP();
+  uint8_t key[32] = {5}, pl[2] = {5, 5};
+  rx(T, {5, 5}, {}, 8, 4, true, 7); rx(T, {5, 5}, {}, -8, 4, true, 8);
+  c->onAdvert(T, key, 2, "n", false, 0, 0, 0, false, pl, 2, 7);
+  c->onAdvert(T, key, 2, "n", false, 0, 0, 0, false, pl, 2, 8);
+  auto j = json(NODES); auto n = j["nodes"][0];
+  EXPECT_EQ(1 << 7 | 1 << 8, n["sm"].as<int>());
+  EXPECT_FLOAT_EQ(2, n["s"][0][7]); EXPECT_FLOAT_EQ(-2, n["s"][1][7]);
+}
+
+TEST_F(Fixture, RelaysHeardOnTwoSfsAreKeptApart) {
+  if (!kSplit) GTEST_SKIP();
+  rx(T, {1}, {0x10}, 8, 5, true, 7); rx(T + 86400, {2}, {0x10}, 16, 5, true, 7);
+  EXPECT_EQ(5u, json(NODES)["relays"][0].size());
+  rx(T + 86400, {3}, {0x10}, -20, 5, true, 8); rx(T + 2 * 86400, {4}, {0x10}, -12, 5, true, 8);
+  auto j = json(NODES); auto s = j["relays"][0][5];
+  ASSERT_EQ(2u, s.size());
+  EXPECT_EQ(7, s[0][0]); EXPECT_FLOAT_EQ(4, s[0][1]); EXPECT_EQ(T + 86400, s[0][2]); EXPECT_EQ(2u, s[0][3].size());
+  EXPECT_EQ(8, s[1][0]); EXPECT_FLOAT_EQ(-3, s[1][1]); EXPECT_EQ(2u, s[1][3].size());
+  rx(T + 8 * 86400, {5}, {0x10}, 4, 5, true, 8);            // the day of T + 86400 is overwritten, on both
+  auto j2 = json(NODES); auto s2 = j2["relays"][0][5];
+  EXPECT_EQ(1u, s2[0][3].size()); EXPECT_EQ(2u, s2[1][3].size());
+}
+
+TEST_F(Fixture, SendingAndRepeatingPerSf) {
+  if (!kSplit) GTEST_SKIP();
+  auto pass = [&](uint8_t id, uint8_t sf) { rx(T, {id}, {0x10}, 4, 5, true, sf); tx(T, {id}, {0x10, 0xEE}, sf); };
+  pass(1, 7); pass(2, 8); pass(3, 8); rx(T, {3}, {0x10, 0xEE, 0x20}, 4, 5, true, 8);
+  rx(T, {4}, {0x10}, 4, 5, true, 7); rx(T, {4}, {0x11}, 4, 5, true, 8); rx(T, {4}, {0x12}, 4, 5, true, 8);   // on both
+  auto jh = json(HISTORY); auto x = jh["slots"][0][9]; auto h = jh["hours"][0];
+  ASSERT_EQ(2u, x.size()); EXPECT_EQ(7, x[0][0]); EXPECT_EQ(1, x[0][1]); EXPECT_EQ(90, x[0][2]); EXPECT_EQ(2, x[1][1]); EXPECT_EQ(180, x[1][2]);
+  EXPECT_EQ(3, h[2]); ASSERT_EQ(2u, h[5].size());
+  EXPECT_EQ(1, h[5][0][1]); EXPECT_EQ(2, h[5][1][1]); EXPECT_EQ(2, h[5][1][2]); EXPECT_EQ(1, h[5][1][3]);
+  auto j = json(LIVE); auto b = j["by"];
+  EXPECT_EQ(T, j["split"].as<uint32_t>()); ASSERT_EQ(2u, b.size());
+  EXPECT_EQ(2, b[0][1]); EXPECT_EQ(1, b[0][2]); EXPECT_EQ(1, b[0][3]);
+  EXPECT_EQ(3, b[1][1]); EXPECT_EQ(1, b[1][2]); EXPECT_EQ(2, b[1][3]); EXPECT_EQ(1, b[1][5]);
+}
+
+// A file written before the records per SF existed: everything in it stays, the new counts start now.
+TEST_F(Fixture, FileWithoutTheRecordsPerSf) {
+  if (!kSplit) GTEST_SKIP();
+  for (uint8_t i = 0; i < 9; i++) { onSf(T + i, i, 7 + i % 2, 0, 8); tx(T + i, {i, (uint8_t)(T + i), (uint8_t)((T + i) >> 8)}, {0xEE}, 7 + i % 2, 4); }
+  Memory m; std::vector<uint8_t> b(1024);
+  FileWriter w(*c, 7);
+  while (size_t n = w.read(*c, b.data(), b.size())) m.s.append((char*)b.data(), n);
+  // Take sections 14 to 19 out again and put the checksum right.
+  std::string old = m.s.substr(0, sizeof(FileHeader)); size_t at = old.size();
+  for (;;) {
+    uint16_t id, size; memcpy(&id, &m.s[at], 2);
+    if (id == kNoMore) { old.append(m.s, at, 2); break; }
+    memcpy(&size, &m.s[at + 2], 2);
+    size_t end = at + 4;
+    for (uint16_t i; memcpy(&i, &m.s[end], 2), end += 2, i != kNoMore;) end += size;
+    if (id < 14) old.append(m.s, at, end - at);
+    at = end;
+  }
+  uint32_t sum = fnv((const uint8_t*)old.data(), old.size()); old.append((char*)&sum, 4);
+  std::unique_ptr<Collector> d{new Collector}; d->clear();
+  Memory f; f.s = old; uint32_t number;
+  ASSERT_TRUE(readFile(f, &number, d.get()));
+  EXPECT_EQ(0, memcmp(&d->d.nodes, &c->d.nodes, sizeof(d->d.nodes))); EXPECT_EQ(0, memcmp(&d->d.rep, &c->d.rep, sizeof(d->d.rep)));
+  std::swap(*c, *d);
+  rx(T + 5000, {77}, {}, 4, 5, true, 7); tx(T + 5000, {77}, {0xEE}, 7);
+  auto j = json(LIVE, T + 5000);
+  EXPECT_EQ(T + 5000, j["split"].as<uint32_t>()); EXPECT_EQ(6, j["rep"][0][1]); EXPECT_EQ(1, j["by"][0][3]); EXPECT_EQ(1, j["by"][0][1]);
 }

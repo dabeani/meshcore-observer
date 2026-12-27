@@ -142,19 +142,19 @@ static void onPacket(uint32_t now, const mesh::Packet* pkt, int len, int rssi, u
 }
 
 void onRx(uint32_t now, const mesh::Packet* pkt, int len, int rssi, uint8_t sf, uint32_t air_ms) { onPacket(now, pkt, len, rssi, sf, air_ms, false); }
-void onTx(uint32_t now, const mesh::Packet* pkt, int len, uint8_t sf) { onPacket(now, pkt, len, 0, sf, 0, true); }
+void onTx(uint32_t now, const mesh::Packet* pkt, int len, uint8_t sf, uint32_t air_ms) { onPacket(now, pkt, len, 0, sf, air_ms, true); }
 void onTxFail() { if (s_c) { Lock lock; s_c->onTxFail(); } }
-void onDecision(uint32_t now, Decision why) { if (s_c) { Lock lock; s_c->onDecision(now, why); } }
+void onDecision(uint32_t now, Decision why, uint8_t sf) { if (s_c) { Lock lock; s_c->onDecision(now, why, sf); } }
 
 void onAdvert(uint32_t now, const mesh::Packet* pkt, const mesh::Identity& id,
-              const uint8_t* app_data, size_t app_data_len, bool shared) {
+              const uint8_t* app_data, size_t app_data_len, bool shared, uint8_t sf) {
   if (!s_c) return;
   AdvertDataParser a(app_data, app_data_len);
   if (!a.isValid()) return;
   Lock lock;
   s_c->onAdvert(now, id.pub_key, a.getType(), a.hasName() ? a.getName() : "", a.hasLatLon(),
                 a.hasLatLon() ? a.getIntLat() : 0, a.hasLatLon() ? a.getIntLon() : 0,
-                pkt->isRouteFlood() ? pkt->getPathHashCount() : 0, shared, pkt->payload, pkt->payload_len);
+                pkt->isRouteFlood() ? pkt->getPathHashCount() : 0, shared, pkt->payload, pkt->payload_len, sf);
 }
 
 bool sampleDue() { return s_c && (!s_sampled || (uint32_t)(millis() - s_last_sample) >= 60000UL); }

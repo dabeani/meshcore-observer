@@ -20,11 +20,11 @@ bool begin(FILESYSTEM* fs, const uint8_t* pub_key);   // allocates and loads the
 bool available();
 
 void onRx(uint32_t now, const mesh::Packet* pkt, int len, int rssi, uint8_t sf, uint32_t air_ms);
-void onTx(uint32_t now, const mesh::Packet* pkt, int len, uint8_t sf);
+void onTx(uint32_t now, const mesh::Packet* pkt, int len, uint8_t sf, uint32_t air_ms);
 void onTxFail();
-void onDecision(uint32_t now, NodeStatistics::Decision why);   // about a received flood packet
+void onDecision(uint32_t now, NodeStatistics::Decision why, uint8_t sf);   // about a received flood packet
 void onAdvert(uint32_t now, const mesh::Packet* pkt, const mesh::Identity& id,
-              const uint8_t* app_data, size_t app_data_len, bool shared);
+              const uint8_t* app_data, size_t app_data_len, bool shared, uint8_t sf);
 
 bool sampleDue();                    // true once a minute: then call onSample()
 // tx_air_total: the node's running total in ms.

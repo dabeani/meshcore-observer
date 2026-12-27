@@ -10,6 +10,7 @@ upstream MeshCore `dev` branch, which generally pulls in a new MeshCore software
 
 ### December 2026
 
+- **New** — Statistics tab: one switch at the top shows every view for all spreading factors together or for a single one. Nodes, relays, sending, repeating, crossing packets and the reasons for not repeating are now counted per SF as well; statistics collected so far are kept. Home Assistant has the same switch (integration 1.3.0)  <sub>2026-12-27</sub>
 - **Fix** — With extra spreading factors set, a repeater repeats each packet only on the SF it arrived on and answers on the SF of the request; before, everything went out on the main SF, which carried traffic from one SF to another  <sub>2026-12-25</sub>
 - **New** — Home Assistant: choose for each repeater which users may open the MeshCore page (integration 1.2.0)  <sub>2026-12-26</sub>
 - **New** — Icon and logo for the Home Assistant integration (1.1.1), drawn by `scripts/home_assistant_brand.py`  <sub>2026-12-26</sub>

@@ -630,7 +630,11 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
     else if (mesh::isFloodHopLimitExceeded(packet, 0xFF, _prefs.flood_max_unscoped, 0xFF)) why = MAX_UNSCOPED;
     else if (mesh::isFloodHopLimitExceeded(packet, 0xFF, 0xFF, _prefs.flood_max_advert)) why = MAX_ADVERT;
     else if (recv_pkt_region == NULL) why = REGION;
-    StatisticsService::onDecision(getRTCClock()->getCurrentTime(), why);
+    uint8_t sf = _prefs.sf;
+#ifdef WITH_MULTI_SF
+    sf = packet->_sf == MultiSF::kUnknownSF ? 0 : txSF(packet);
+#endif
+    StatisticsService::onDecision(getRTCClock()->getCurrentTime(), why, sf);
   }
   return allowed;
 }
@@ -796,7 +800,8 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
 #ifdef WITH_MULTI_SF
   tx_sf = txSF(pkt);
 #endif
-  StatisticsService::onTx(getRTCClock()->getCurrentTime(), pkt, len, tx_sf);
+  StatisticsService::onTx(getRTCClock()->getCurrentTime(), pkt, len, tx_sf,
+                          NodeStatistics::airtimeMs(tx_sf, _prefs.bw, _prefs.cr, RadioLibWrapper::preambleLengthForSF(tx_sf), len));
 #endif
   // MQTT bridge: always feed TX packets — bridge decides based on mqtt.tx setting
 #ifdef WITH_MULTI_SF
@@ -1001,7 +1006,11 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
   mesh::Mesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len); // chain to super impl
 
 #ifdef WITH_STATISTICS
-  StatisticsService::onAdvert(getRTCClock()->getCurrentTime(), packet, id, app_data, app_data_len, isShare(packet));
+  uint8_t advert_sf = _prefs.sf;
+#ifdef WITH_MULTI_SF
+  advert_sf = packet->_sf == MultiSF::kUnknownSF ? 0 : txSF(packet);
+#endif
+  StatisticsService::onAdvert(getRTCClock()->getCurrentTime(), packet, id, app_data, app_data_len, isShare(packet), advert_sf);
 #endif
 
   // if this a zero hop advert (and not via 'Share'), add it to neighbours

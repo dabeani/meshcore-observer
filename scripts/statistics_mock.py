@@ -2,9 +2,13 @@
 answers /api/statistics the way src/helpers/NodeStatistics.h does. All nodes are made up."""
 
 import math
+import os
 import random
 import time
 
+# What the node counts per spreading factor: "" = from the start, "late" = since yesterday
+# (firmware updated), "none" = an older firmware without it.
+SPLIT = os.environ.get("MOCK_SPLIT", "")
 HOME = (39.7392, -104.9903)   # the mock node's position
 _rnd = random.Random(7)
 _PLACES = ["Demo North", "Demo Ridge", "Sample Hill", "Test Tower", "Example Peak", "Demo Harbour", "Sample Lake", "Test Valley", "Example Mast", "Demo Mill", "Sample Bridge",
@@ -29,7 +33,25 @@ def _node(i):
         s = 12 - dist * 0.9 + _rnd.gauss(0, 2)
         sp = [int((s + _rnd.gauss(0, 1.5)) * 4) for _ in range(12)]
         n.update(d=_rnd.randint(1, 60), ld=n["l"], snr=sp[-1] / 4, best=max(sp) / 4, rssi=int(-95 - dist), sp=sp)
+    if SPLIT != "none" and bin(n["sm"]).count("1") > 1:
+        n["s"] = _per_sf(n)
     return n
+
+
+def _per_sf(n):
+    """The node on each of its SFs, see nodesJson(): adds up to the totals"""
+    r, sfs, out = random.Random(n["k"]), [f for f in (7, 8, 9) if n["sm"] >> f & 1], []
+    left, dleft = n["c"], n.get("d", 0)
+    for i, f in enumerate(sfs):
+        end = i == len(sfs) - 1
+        c, d = (left if end else int(left * .7)), (dleft if end else int(dleft * .7))
+        left, dleft = left - c, dleft - d
+        row = [f, n["f"] + i * 7200, n["l"] - i * 5400, c, n["h"] + (1 if i and n["h"] else 0)]
+        if d:
+            sp = [x - i * 9 + r.randint(-3, 3) for x in n["sp"]]
+            row += [d, n["ld"] - i * 5400, sp[-1] / 4, max(sp) / 4, n["rssi"] - 2 * i, sp]
+        out.append(row)
+    return out
 
 
 def split(n, snr=None):
@@ -128,11 +150,16 @@ class Sim:
         self.run()
         since = 0 if since > self.seq else since
         now = int(time.time())
-        return {"now": now, "seq": self.seq, "since": self.t0, "tx": self.tx, "tx_fail": 2, "bytes_tx": self.tx * 70,
+        fate = [[now // 86400 - k, 900 - 60 * k, 0, 12, 210, 4, 30, 2, 0] for k in range(5)]
+        more = {} if SPLIT == "none" else {
+            "split": now - 86400 if SPLIT == "late" else self.t0,
+            "by": [[7, 6380, 371, 5210, 2890, 1640], [8, 1990, 380, 1380, 410, 160], [9, 1152, 53, 420, 300, 40]],
+            "fates": [[d[0], sf] + [int(x * k) for x in d[1:]] for d in fate[:1 if SPLIT == "late" else 5] for sf, k in ((7, .7), (8, .2), (9, .1))]}
+        return {**more, "now": now, "seq": self.seq, "since": self.t0, "tx": self.tx, "tx_fail": 2, "bytes_tx": self.tx * 70,
                 "hour": now // 3600 * 3600 - 72000, "hour_rx": 512, "sfs": list(self.sfs.values()), "self": SELF, "floods": 9120,
                 # cad switched off 30 h ago, txdelay changed long before
                 "changes": [[now - 108000, 2, 1, 0, [[7, 4700, 2400, 1400, 4700 * 2900], [8, 1050, 210, 100, 1050 * 4200]]],
-                            [now - 900000, 0, 100, 50, [[7, 1900, 940, 560, 1900 * 3000]]]], "fate": [[now // 86400 - k, 900 - 60 * k, 0, 12, 210, 4, 30, 2, 0] for k in range(5)], "crossed": 402, "rep": self.rep,
+                            [now - 900000, 0, 100, 50, [[7, 1900, 940, 560, 1900 * 3000]]]], "fate": fate, "crossed": 402, "rep": self.rep,
                 "cross": [[1, DIRECT[2]["k"][:4], 7, 8, 251, now - 60, 120.5], [1, DIRECT[2]["k"][:4], 8, 7, 51, now - 90, 20.5],
                           [1, RELAYS[9]["k"][:4], 7, 8, 140, now - 60, 44.0], [2, "", 7, 8, 40, now - 900, 40.0], [0, "", 8, 9, 41, now - 4000, 41]],
                 "events": [e for e in self.events if e[0] > since][-100:]}
@@ -149,6 +176,9 @@ class Sim:
             relays.append([n["k"][:4], [x + [x[1] * 150 * 2 ** (x[0] - 7)] for x in split(rel.get(n["k"][:4], 1), n["snr"])], n["best"],
                            now - (30000 if i == 4 else 60 * i),
                            [[today - k, 60, round(n["snr"] + r.gauss(0, .5) + (0 if k else drop), 1)] for k in range(6)]])
+            row = relays[-1]
+            if SPLIT != "none" and len(row[1]) > 1:
+                row.append([[x[0], row[2] - 2.5 * j, row[3] - 900 * j, [[a, max(1, b >> 2 * j), round(c - 2.5 * j, 1)] for a, b, c in row[4]]] for j, x in enumerate(row[1])])
         relays.append([DIRECT[0]["k"][:2], [[7, 40, 3.0, 4000]], 5.0, now - 90, []])   # same relay, shorter ID
         return {"now": now, "max": 300, "nodes": NODES, "relays": relays,
                 "edges": [[a, b, split(c), now - 60] for (a, b), c in list(self.edges.items())[:192]]}
@@ -167,10 +197,15 @@ class Sim:
             slots.append([t, rx // 4, rx // 5, int(rx * .9), rx * 60, int(-112 + r.gauss(0, 1.5) + 4 * load(t)),
                           int(3900 + 250 * load(t + 9000)), 140 + r.randint(-6, 6),
                           [[sf, n, n * 90 * 2 ** (sf - 7), round(r.gauss(s, .8), 1)] for (sf, n), s in zip(split(rx), (2.1, -1.4, -5.2))]])
+            if SPLIT == "" or SPLIT == "late" and k < 288 * .8:
+                own = rx * 60
+                slots[-1].append([[sf, n, int(own * w)] for (sf, n), w in zip(split(rx // 4), (.5, .27, .23))])
         for k in range(167, -1, -1):
             t = (now // 3600 - k) * 3600
             rep = int(90 * load(t) * r.uniform(0.7, 1.1))
             hours.append([t, split(int((290 if k > 24 else 480) * load(t) * r.uniform(0.7, 1.1))), rep, int(rep * .55), int(rep * .3)])
+            if SPLIT == "" or SPLIT == "late" and k < 24:
+                hours[-1].append([[sf, n, int(n * .55), int(n * .3)] for sf, n in split(rep)])
         week = [[(t // 3600 + 72) % 168, 3, [[x[0], x[1] * 3] for x in rows]] for t, rows, *_ in hours]
         return {"now": now, "step": 300, "slots": slots, "hours": hours, "week": week}
 

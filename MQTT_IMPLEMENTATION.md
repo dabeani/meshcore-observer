@@ -454,7 +454,15 @@ sentences what stands out; every line leads to the view behind it:
 | Nodes, Device | Every node heard; power, memory and MQTT servers |
 
 Everything received is
-counted per spreading factor; "All SFs together" is the sum, and a filter shows one.
+counted per spreading factor. The switch at the top applies to every view: "All SFs" is
+the sum, "SF7", "SF8" and so on show only that one. Battery, memory, noise floor, MQTT and
+the spectrum belong to the device as a whole and are the same for every SF; the page says so.
+
+- Sending, repeated packets per hour, crossing packets, the reasons for not repeating and
+  the signal of nodes and relays heard on several SFs are counted per SF since the firmware
+  of 27 December 2026. Earlier data is kept in the totals. The page says since when a value
+  is counted and shows "—" where the per-SF part is missing. Builds with
+  `STATISTICS_COMPACT` do not have this part.
 
 - Kept: 300 nodes, 24 h in 5-minute steps, 7 days in hours, an average week, 7 daily
   signal averages per relay. The last 64 flood packets for Replay are not saved. When the node list is
@@ -843,7 +851,7 @@ node that already has `/mqtt.json`.
 | `MQTT_DEFAULT_TIMEZONE_OFFSET` | `0` |
 | `WEBCONFIG_AUTOSTART_DEFAULT` | `1` (web portal starts at boot); `0` ships it off. Per node: `webconfig.autostart` |
 | `WITH_MULTI_SF` | `mqttN.sf` and the portal's Multi SF settings; LR2021 radios only |
-| `WITH_STATISTICS` | The portal's Statistics tab; about 140 KB of PSRAM. Without PSRAM also set `STATISTICS_COMPACT=1`: shorter lists (100 nodes instead of 300), about 45 KB of internal RAM. Also add `pre:scripts/generate_statistics_ui.py` to `extra_scripts` and `+<helpers/esp32/StatisticsService.cpp>` and `+<helpers/esp32/SpectrumService.cpp>` to `build_src_filter` (see `variants/wio_lr2021_devkit`) |
+| `WITH_STATISTICS` | The portal's Statistics tab; about 290 KB of PSRAM. Without PSRAM also set `STATISTICS_COMPACT=1`: shorter lists (100 nodes instead of 300), about 45 KB of internal RAM. Also add `pre:scripts/generate_statistics_ui.py` to `extra_scripts` and `+<helpers/esp32/StatisticsService.cpp>` and `+<helpers/esp32/SpectrumService.cpp>` to `build_src_filter` (see `variants/wio_lr2021_devkit`) |
 | `MQTT_DEFAULT_SLOT1_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` | unset; seeds a `custom` slot 1 (e.g. own broker) |
 
 ```ini
