@@ -101,13 +101,29 @@ public:
     return len;
   }
 
+  // Reads the packet status once. Of its 10 bytes RadioLib uses 6. Bytes 6 to 8 are the
+  // sender's frequency error in Hz (datasheet rev. 2.2), byte 9 the gain step the receiver
+  // had chosen, 1 to 13 (undocumented, https://github.com/beala/lr2021-re docs/agc-gain.md).
   uint8_t readRxSF() {
-    uint8_t detector = 0xFF;   // RadioLib leaves it unset when the chip reports none
-    int16_t status = ((CustomLR2021 *)_radio)->getLoRaPacketStatus(NULL, NULL, NULL, NULL, NULL, NULL, &detector);
-    if (status != RADIOLIB_ERR_NONE) return 0;
-    if (detector == 0) return getSpreadingFactor();
-    return detector <= _numSideDet ? _sideDet[detector - 1].sf : 0;
+    uint8_t b[10] = {0};
+    _rxGain = 0; _rxFreqKnown = false;
+    if (((CustomLR2021 *)_radio)->readPacketStatus(b, sizeof(b)) != RADIOLIB_ERR_NONE) return 0;
+    if (b[9] >= 1 && b[9] <= 13) {     // otherwise not a chip that reports it
+      _rxGain = b[9];
+      _rxFreqHz = (int32_t)((uint32_t)b[6] << 24 | (uint32_t)b[7] << 16 | (uint32_t)b[8] << 8) >> 8;
+      _rxFreqKnown = true;
+    }
+    switch ((b[5] >> 2) & 0x0F) {      // the detector that received it
+      case 1: return getSpreadingFactor();
+      case 2: return _numSideDet > 0 ? _sideDet[0].sf : 0;
+      case 4: return _numSideDet > 1 ? _sideDet[1].sf : 0;
+      case 8: return _numSideDet > 2 ? _sideDet[2].sf : 0;
+      default: return 0;
+    }
   }
+  uint8_t getLastRxGain() const { return _rxGain; }                 // 1 (strong signals) to 13 (full gain), 0 = unknown
+  bool getLastRxFreqError(int32_t& hz) const { hz = _rxFreqHz; return _rxFreqKnown; }
+  void formatRxStats(char* out, size_t size) const { ((CustomLR2021 *)_radio)->rxCheck.format(out, size, _rxGain, _rxFreqKnown, _rxFreqHz); }
 
   // Send the next packet on another SF, once. 0 = the main SF.
   void setNextTxSF(uint8_t sf) { _nextTxSF = sf == getSpreadingFactor() ? 0 : sf; }
@@ -232,7 +248,7 @@ public:
     auto tune = [&](uint32_t hz) {
       int16_t status = r->standby(RADIOLIB_LR2021_STANDBY_XOSC, false);
       if (status == RADIOLIB_ERR_NONE) status = r->setRfFrequency(hz);
-      if (hz == home && status == RADIOLIB_ERR_NONE) status = r->clearIrqState(RADIOLIB_LR2021_IRQ_ALL);
+      if (hz == home && status == RADIOLIB_ERR_NONE) { r->emptyRxFifo(); status = r->clearIrqState(RADIOLIB_LR2021_IRQ_ALL); }
       r->rfSwitchToRx();
       if (status == RADIOLIB_ERR_NONE) status = r->setRx(RADIOLIB_LR2021_RX_TIMEOUT_INF);
       return status == RADIOLIB_ERR_NONE;
@@ -295,7 +311,10 @@ public:
 
 
   private:
-  uint8_t _rxSF = 0;       // of the last received packet
+  uint8_t _rxSF = 0;       // of the last received packet, like the next three
+  uint8_t _rxGain = 0;
+  bool _rxFreqKnown = false;
+  int32_t _rxFreqHz = 0;
   uint8_t _nextTxSF = 0;   // SF for the next transmission only, 0 = main
   uint8_t _mainSF = 0;     // set while a transmission or a channel scan on another SF is running
   uint8_t _scanSF = 0;     // SF for the next channel scan, 0 = main

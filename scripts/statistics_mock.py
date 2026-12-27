@@ -33,6 +33,7 @@ def _node(i):
         s = 12 - dist * 0.9 + _rnd.gauss(0, 2)
         sp = [int((s + _rnd.gauss(0, 1.5)) * 4) for _ in range(12)]
         n.update(d=_rnd.randint(1, 60), ld=n["l"], snr=sp[-1] / 4, best=max(sp) / 4, rssi=int(-95 - dist), sp=sp)
+        n["fo"] = [n["d"], int(900 + _rnd.gauss(0, 900))]
     if SPLIT != "none" and bin(n["sm"]).count("1") > 1:
         n["s"] = _per_sf(n)
     return n
@@ -155,7 +156,8 @@ class Sim:
             "split": now - 86400 if SPLIT == "late" else self.t0,
             "by": [[7, 6380, 371, 5210, 2890, 1640], [8, 1990, 380, 1380, 410, 160], [9, 1152, 53, 420, 300, 40]],
             "fates": [[d[0], sf] + [int(x * k) for x in d[1:]] for d in fate[:1 if SPLIT == "late" else 5] for sf, k in ((7, .7), (8, .2), (9, .1))]}
-        return {**more, "now": now, "seq": self.seq, "since": self.t0, "tx": self.tx, "tx_fail": 2, "bytes_tx": self.tx * 70,
+        return {**more, "now": now, "seq": self.seq, "since": self.t0, "gain_since": self.t0,
+                "gain": [[sf] + [int(k * v) for v in (4, 9, 20, 60, 90, 160, 300, 520, 900, 1700, 3900, 8800, 21000)] for sf, k in ((7, .7), (8, .2), (9, .1))], "tx": self.tx, "tx_fail": 2, "bytes_tx": self.tx * 70,
                 "hour": now // 3600 * 3600 - 72000, "hour_rx": 512, "sfs": list(self.sfs.values()), "self": SELF, "floods": 9120,
                 # cad switched off 30 h ago, txdelay changed long before
                 "changes": [[now - 108000, 2, 1, 0, [[7, 4700, 2400, 1400, 4700 * 2900], [8, 1050, 210, 100, 1050 * 4200]]],
@@ -179,6 +181,9 @@ class Sim:
             row = relays[-1]
             if SPLIT != "none" and len(row[1]) > 1:
                 row.append([[x[0], row[2] - 2.5 * j, row[3] - 900 * j, [[a, max(1, b >> 2 * j), round(c - 2.5 * j, 1)] for a, b, c in row[4]]] for j, x in enumerate(row[1])])
+            else:
+                row.append([])
+            row.append([200 - 9 * i, {2: 8300, 5: -14900}.get(i, int(900 + r.gauss(0, 700)))])
         relays.append([DIRECT[0]["k"][:2], [[7, 40, 3.0, 4000]], 5.0, now - 90, []])   # same relay, shorter ID
         return {"now": now, "max": 300, "nodes": NODES, "relays": relays,
                 "edges": [[a, b, split(c), now - 60] for (a, b), c in list(self.edges.items())[:192]]}

@@ -449,7 +449,7 @@ sentences what stands out; every line leads to the view behind it:
 | Network | Who passes packets to whom, which relays you depend on, which links get better or worse, who carries packets from one SF to another |
 | My repeater | How often you were the first to repeat a packet, and how often others carried it on |
 | Airtime | Which packet types and relays use the channel, who sends adverts too often, whose clock is wrong |
-| Traffic, Radio | When it is busy, signal quality, noise, range by direction |
+| Traffic, Radio | When it is busy, signal quality, noise, range by direction; on the LR2021 also the receiver's gain and which nodes are off frequency |
 | Spectrum | Who else sends around your channel or in the whole band, as a live waterfall |
 | Nodes, Device | Every node heard; power, memory and MQTT servers |
 

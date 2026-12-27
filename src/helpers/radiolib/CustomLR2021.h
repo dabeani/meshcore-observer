@@ -2,6 +2,7 @@
 
 #include <RadioLib.h>
 #include "MeshCore.h"
+#include "helpers/RxCheck.h"
 
 class CustomLR2021 : public LR2021 {
   uint32_t _preambleMillis = 66;
@@ -107,7 +108,32 @@ class CustomLR2021 : public LR2021 {
 
     bool getRxBoostedGainMode() const { return (isHighFreqPath() ? _rx_gain_hf : _rx_gain_lf) != 0; }
 
+    // LOCAL ADDITION: see helpers/RxCheck.h
+    RxCheck rxCheck;
+    int16_t readPacketStatus(uint8_t* b, size_t n) { return SPIcommand(RADIOLIB_LR2021_CMD_GET_LORA_PACKET_STATUS, false, b, n); }
+    void emptyRxFifo() {
+      uint16_t held = 0;
+      if (getRxFifoLevel(&held) == RADIOLIB_ERR_NONE) rxCheck.started(held);
+      clearRxFifo();
+    }
+    int16_t readData(uint8_t* data, size_t len) override {
+      const uint32_t irq = getIrqStatus();
+      if (!(irq & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID) || (irq & RADIOLIB_LR2021_IRQ_CRC_ERROR))
+        return LR2021::readData(data, len);     // reports the error itself; the length means nothing then
+      const size_t length = getPacketLength();
+      uint16_t held = 0;
+      if (getRxFifoLevel(&held) == RADIOLIB_ERR_NONE && !rxCheck.complete(held, length)) {
+        clearRxFifo();
+        clearIrqState(RADIOLIB_LR2021_IRQ_ALL);
+        return RADIOLIB_ERR_LORA_HEADER_DAMAGED;
+      }
+      int16_t status = LR2021::readData(data, len);
+      if (status == RADIOLIB_ERR_NONE) rxCheck.content(data, len < length ? len : length);
+      return status;
+    }
+
     int16_t startReceive() override {
+      emptyRxFifo();
       // include the PREAMBLE_DETECTED irq bit in reported flags
       return LR2021::startReceive(RADIOLIB_LR2021_RX_TIMEOUT_INF, RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED), RADIOLIB_IRQ_RX_DEFAULT_MASK, 0);
     }

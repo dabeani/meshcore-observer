@@ -73,6 +73,8 @@ static const size_t kItem = 1400;               // longest piece of JSON written
 static const uint32_t kPoints = 840;             // per crossing packet, shared by its suspects (divides by 1..8)
 static const uint32_t kEventsPerReply = kEvents < 100 ? kEvents : 100;
 static const uint8_t kFreeLane = 0xFF;
+static const int32_t kNoFreq = INT32_MIN;       // frequency error not known
+static const int kGains = 14;                   // steps of the receiver's gain, 1 to 13; 0 = not known
 static_assert(kLanes >= 2, "see Collector::lane()");
 
 using MultiSF::airtimeMs;
@@ -210,6 +212,20 @@ struct TotalSplit {
   uint32_t crossed[kLanes];  // those of them heard on another SF as well
   Repeats before[kLanes];    // Repeats at `since`
 };
+// What only some radios report (LR2021): how far a sender is off our frequency, averaged,
+// and the gain the receiver chose. n = 0: nothing known.
+struct FreqError {
+  int32_t hz16;              // Hz * 16
+  uint32_t n;
+  void add(int32_t hz) {
+    if (hz < -100000 || hz > 100000) return;
+    if (n != UINT32_MAX) n++;
+    hz16 += (hz * 16 - hz16) / (int32_t)(n < 32 ? n : 32);     // follows slow changes, e.g. with the temperature
+  }
+};
+struct NodeFreq { uint8_t key[8]; FreqError e; };              // from adverts heard directly
+struct RelayFreq { uint8_t hash[3], hash_size; FreqError e; };
+struct GainCount { uint32_t since, n[kLanes][kGains]; };
 template <int N> struct SplitSize { static const int n = kSplit ? N : 1; };
 
 struct Data : Totals {       // what is saved
@@ -231,6 +247,9 @@ struct Data : Totals {       // what is saved
   HourSplit hour_sf[SplitSize<kHours>::n];
   FateSplit fate_sf[SplitSize<kDays>::n];
   TotalSplit split;
+  NodeFreq node_freq[SplitSize<kMaxNodes>::n];       // index and ID as above
+  RelayFreq relay_freq[SplitSize<kMaxRelays>::n];
+  GainCount gain;
 };
 
 struct Event {
@@ -242,6 +261,8 @@ struct Event {
   int8_t snr4;
   int16_t rssi;
   uint16_t len;
+  uint8_t gain;              // 0 = not known
+  int32_t freq_hz;
   uint8_t path[kEventPath];  // the last path_n hashes of a flood path
 };
 
@@ -326,6 +347,8 @@ struct Packet {              // what the hooks report
   int8_t snr4; int16_t rssi; uint8_t sf;
   uint32_t ms;               // millis()
   uint32_t air_ms;           // time on air at its SF
+  uint8_t gain = 0;          // step the receiver chose, 1 to 13; 0 = not known
+  int32_t freq_hz = kNoFreq; // how far the sender is off
 };
 
 struct Sample { int16_t noise; uint16_t batt_mv, heap_kb; uint32_t tx_air_ms; };
@@ -469,7 +492,7 @@ public:
     e.seq = ++seq; e.t = now; e.hash = hash;
     e.tx = p.tx; e.type = type; e.flood = p.flood; e.hops = p.hops;
     e.hash_size = p.hash_size; e.sf = p.sf; e.dup = dup;
-    e.snr4 = p.snr4; e.rssi = p.rssi; e.len = p.len;
+    e.snr4 = p.snr4; e.rssi = p.rssi; e.len = p.len; e.gain = p.gain; e.freq_hz = p.freq_hz;
 
     Slot* s = now ? slot(now) : NULL;
     if (p.flood && p.hash_size >= 1 && p.hash_size <= 3) flow(now, hash, p);
@@ -489,6 +512,7 @@ public:
     if (now) f.last = now;
     f.by_type[type]++; f.air_by_type[type] += p.air_ms;
     if (dup) f.dup++;
+    if (p.gain && p.gain < kGains) { if (!d.gain.since) d.gain.since = now; d.gain.n[k][p.gain]++; }
     int bin = (p.snr4 + 80) / 8;      // -20 dB = 0
     f.snr_hist[bin < 0 ? 0 : bin > 19 ? 19 : bin]++;
 
@@ -595,6 +619,11 @@ public:
       if (n.snr4 > n.best_snr4) n.best_snr4 = n.snr4;
       if (n.spark_n == kSpark) { memmove(n.spark, n.spark + 1, kSpark - 1); n.spark_n--; }
       n.spark[n.spark_n++] = n.snr4;
+      if (kSplit && first->freq_hz != kNoFreq) {
+        NodeFreq& x = d.node_freq[&n - d.nodes];
+        if (memcmp(x.key, n.key, sizeof(x.key)) != 0) { memset(&x, 0, sizeof(x)); memcpy(x.key, n.key, sizeof(x.key)); }
+        x.e.add(first->freq_hz);
+      }
     }
     if (kSplit && first) splitNode(now, before, n, hops);
   }
@@ -738,12 +767,23 @@ private:
           w.put("]");
           return true;
         }
+        w.put("],\"gain_since\":", d.gain.since, ",\"gain\":["); {      // [sf,packets with gain step 1 ... 13]
+          const char* sep = "";
+          eachSf([&](int k, uint8_t sf) {
+            uint32_t all = 0;
+            for (uint32_t v : d.gain.n[k]) all |= v;
+            if (!all) return;
+            w.put(sep, "[", sf); sep = ",";
+            for (int i = 1; i < kGains; i++) w.put(",", d.gain.n[k][i]);
+            w.put("]");
+          });
+        }
         w.put("],\"events\":[");
         nextSection(c);
         c.i = c.since > c.end ? 0 : c.since;      // ahead of us: the node restarted
         if (c.end - c.i > kEventsPerReply) c.i = c.end - kEventsPerReply;
         return true;
-      case 7:                // [seq,time,tx,type,flood,hops,sf,snr,rssi,len,dup,sender,hash size,path]
+      case 7:                // [seq,time,tx,type,flood,hops,sf,snr,rssi,len,dup,sender,hash size,path(,gain step,Hz off)]
         while (c.i < c.end) {
           const Event& e = events[c.i % kEvents];
           if (e.seq != ++c.i) continue;           // overwritten meanwhile
@@ -752,7 +792,9 @@ private:
           if (e.key[0] | e.key[1] | e.key[2] | e.key[3]) w.hex(e.key, 4);
           w.put("\",", e.hash_size, ",\"");
           w.hex(e.path, (size_t)e.path_n * e.hash_size);
-          w.put("\"]");
+          w.put("\"");
+          if (e.gain) { w.put(",", e.gain, ","); if (e.freq_hz == kNoFreq) w.put("null"); else w.put(e.freq_hz); }
+          w.put("]");
           return true;
         }
         w.put("]}");
@@ -782,6 +824,8 @@ private:
                   ",\"rssi\":", n.rssi, ",\"sp\":");
             w.list(n.spark, n.spark_n);
           }
+          const FreqError* q = freqOf(n);
+          if (q) w.put(",\"fo\":[", q->n, ",", Fix{q->hz16, 16, 0}, "]");      // adverts measured, average Hz off
           const NodeSplit* x = splitOf(n);
           if (x) {           // "s": per SF, of nodes heard on several: [sf,first,last,adverts,relays,direct,last direct,snr,best,rssi,[latest snr*4 ...]]
             const char* sep = ",\"s\":[";
@@ -802,6 +846,7 @@ private:
         return nextSection(c);
       case 2:                // [hash,[[sf,packets,average snr,airtime ms],...],best snr,last,[[day,packets,average snr],...]]
                              // and when heard on several SFs: [[sf,best snr,last,[[day,packets,average snr],...]],...]
+                             // (empty otherwise, if the frequency error follows: [packets measured, average Hz off])
         while (c.i < (uint32_t)kMaxRelays) {
           const Relay& r = d.relays[c.i++];
           if (!r.hash_size || (r.last && r.last < c.since)) continue;
@@ -830,6 +875,8 @@ private:
             });
             w.put("]");
           }
+          const FreqError* q = freqOf(r);
+          if (q) w.put(x ? ",[" : ",[],[", q->n, ",", Fix{q->hz16, 16, 0}, "]");
           w.put("]");
           return true;
         }
@@ -980,7 +1027,7 @@ public:
   // ---- saved file, see FileWriter ----
   struct Section { void* at; uint16_t size, count; };
 
-  static const int kSections = 19;
+  static const int kSections = 22;
   // The lanes' meaning (10) last: a lane that comes into use while saving is then empty
   // in the records written before, never the other way round.
   static int sectionAt(int place) { return place < 10 ? place : place < kSections ? place + 1 : 10; }
@@ -995,6 +1042,8 @@ public:
       case 14: return sec(d.node_sf); case 15: return sec(d.relay_sf); case 16: return sec(d.slot_sf);
       case 17: return sec(d.hour_sf); case 18: return sec(d.fate_sf);
       case 19: return Section{&d.split, (uint16_t)sizeof(TotalSplit), 1};
+      case 20: return sec(d.node_freq); case 21: return sec(d.relay_freq);
+      case 22: return Section{&d.gain, (uint16_t)sizeof(GainCount), 1};
       default: return Section{NULL, 0, 0};
     }
   }
@@ -1004,7 +1053,8 @@ public:
       case 4: return d.slots[i].id; case 5: return d.hours[i].id; case 6: return d.week[i].n;
       case 7: return d.cross[i].count; case 11: return d.fate[i].id; case 12: return d.changes[i].t;
       case 14: return splitOf(d.nodes[i]) != NULL; case 15: return splitOf(d.relays[i]) != NULL;
-      case 16: return d.slot_sf[i].id; case 17: return d.hour_sf[i].id; case 18: return d.fate_sf[i].id; default: return true;
+      case 16: return d.slot_sf[i].id; case 17: return d.hour_sf[i].id; case 18: return d.fate_sf[i].id;
+      case 20: return freqOf(d.nodes[i]) != NULL; case 21: return freqOf(d.relays[i]) != NULL; default: return true;
     }
   }
 
@@ -1063,6 +1113,7 @@ private:
     for (SlotSplit& x : d.slot_sf) { move(x.tx, from, to); move(x.tx_air_ms, from, to); }
     for (HourSplit& x : d.hour_sf) { move(x.rep, from, to); move(x.first, from, to); move(x.picked, from, to); }
     for (FateSplit& x : d.fate_sf) for (int i = 0; i < kDecisions; i++) { x.n[to][i] += x.n[from][i]; x.n[from][i] = 0; }
+    for (int i = 0; i < kGains; i++) { d.gain.n[to][i] += d.gain.n[from][i]; d.gain.n[from][i] = 0; }
     move(d.split.floods, from, to); move(d.split.crossed, from, to); join(d.split.before, from, to);
   }
 
@@ -1102,6 +1153,16 @@ private:
     if (!kSplit || !r.hash_size) return NULL;
     const RelaySplit& x = d.relay_sf[&r - d.relays];
     return x.hash_size == r.hash_size && memcmp(x.hash, r.hash, r.hash_size) == 0 ? &x : NULL;
+  }
+  const FreqError* freqOf(const Node& n) const {
+    if (!kSplit || !n.used) return NULL;
+    const NodeFreq& x = d.node_freq[&n - d.nodes];
+    return x.e.n && memcmp(x.key, n.key, sizeof(x.key)) == 0 ? &x.e : NULL;
+  }
+  const FreqError* freqOf(const Relay& r) const {
+    if (!kSplit || !r.hash_size) return NULL;
+    const RelayFreq& x = d.relay_freq[&r - d.relays];
+    return x.e.n && x.hash_size == r.hash_size && memcmp(x.hash, r.hash, r.hash_size) == 0 ? &x.e : NULL;
   }
   SlotSplit& slotSplit(const Slot* s) {
     SlotSplit& x = d.slot_sf[s - d.slots];
@@ -1346,6 +1407,11 @@ private:
     if (r->hash_size != hs || memcmp(r->hash, last, hs) != 0) {
       memset(r, 0, sizeof(*r));
       memcpy(r->hash, last, hs); r->hash_size = hs; r->best_snr4 = INT8_MIN;
+    }
+    if (kSplit && p.freq_hz != kNoFreq) {
+      RelayFreq& q = d.relay_freq[r - d.relays];
+      if (q.hash_size != hs || memcmp(q.hash, last, hs) != 0) { memset(&q, 0, sizeof(q)); memcpy(q.hash, last, hs); q.hash_size = hs; }
+      q.e.add(p.freq_hz);
     }
     RelaySplit* x = kSplit ? splitRelay(*r, sf) : NULL;
     r->packets[sf]++; r->last = now; r->snr4_sum[sf] += p.snr4; r->air_ms[sf] += p.air_ms;

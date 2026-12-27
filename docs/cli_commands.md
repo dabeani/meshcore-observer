@@ -767,6 +767,21 @@ Each spreading factor is a mesh of its own. A packet is repeated only on the SF 
 
 ---
 
+#### View how complete the received packets are (repeater, Multi SF builds only)
+**Usage:**
+- `get rx.stats`
+
+**Output, since boot:** for example `2810 complete, 320 without all data, 12 with more behind, 5 of one byte only, 9 leftovers removed; last: gain 13, -420 Hz`.
+- *without all data*: the radio reported a packet, but its memory held less than the packet's length, mostly nothing at all. Happens with very weak signals; such packets are dropped and counted as receive errors
+- *with more behind*: the next packet was already arriving
+- *of one byte only*: complete, but the same byte all the way through, so it was sent like that
+- *leftovers removed*: bytes of a broken-off reception, removed before listening again
+- *last*: gain step of the receiver for the last packet (1 to 13, 13 = highest) and how far its sender was off this node's frequency
+
+Shown with the help of the measurements in https://github.com/beala/lr2021-re.
+
+---
+
 #### View or change the AGC Reset Interval
 **Usage:**
 - `get agc.reset.interval`

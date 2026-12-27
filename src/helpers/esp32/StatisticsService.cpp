@@ -129,19 +129,21 @@ bool begin(FILESYSTEM* fs, const uint8_t* pub_key) {
 
 bool available() { return s_c != NULL; }
 
-static void onPacket(uint32_t now, const mesh::Packet* pkt, int len, int rssi, uint8_t sf, uint32_t air_ms, bool tx) {
+static void onPacket(uint32_t now, const mesh::Packet* pkt, int len, int rssi, uint8_t sf, uint32_t air_ms, bool tx,
+                     uint8_t gain = 0, int32_t freq_hz = kNoFreq) {
   if (!s_c) return;
   Packet p;
   p.tx = tx; p.type = pkt->getPayloadType(); p.flood = pkt->isRouteFlood();
   p.hash_size = pkt->getPathHashSize(); p.hops = pkt->getPathHashCount(); p.path = pkt->path;
   p.payload = pkt->payload; p.payload_len = pkt->payload_len;
   p.len = (uint16_t)len; p.snr4 = tx ? 0 : pkt->_snr; p.rssi = tx ? 0 : (int16_t)rssi; p.sf = sf; p.air_ms = air_ms; p.ms = millis();
+  p.gain = gain; p.freq_hz = freq_hz;
   Lock lock;
   noteTime(now);
   s_c->onPacket(now, p);
 }
 
-void onRx(uint32_t now, const mesh::Packet* pkt, int len, int rssi, uint8_t sf, uint32_t air_ms) { onPacket(now, pkt, len, rssi, sf, air_ms, false); }
+void onRx(uint32_t now, const mesh::Packet* pkt, int len, int rssi, uint8_t sf, uint32_t air_ms, uint8_t gain, int32_t freq_hz) { onPacket(now, pkt, len, rssi, sf, air_ms, false, gain, freq_hz); }
 void onTx(uint32_t now, const mesh::Packet* pkt, int len, uint8_t sf, uint32_t air_ms) { onPacket(now, pkt, len, 0, sf, air_ms, true); }
 void onTxFail() { if (s_c) { Lock lock; s_c->onTxFail(); } }
 void onDecision(uint32_t now, Decision why, uint8_t sf) { if (s_c) { Lock lock; s_c->onDecision(now, why, sf); } }

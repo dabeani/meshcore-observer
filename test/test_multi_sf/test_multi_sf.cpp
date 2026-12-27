@@ -3,6 +3,7 @@
 
 #include "helpers/MultiSF.h"
 #include "helpers/CadGuard.h"
+#include "helpers/RxCheck.h"
 #include "helpers/MultiSFMeshTables.h"
 #include "helpers/StaticPoolPacketManager.cpp"
 
@@ -236,6 +237,20 @@ TEST(PacketQueue, PeekNamesThePacketGetReturns) {
     EXPECT_EQ(q.get(now), next);
   }
   EXPECT_EQ(q.count(), 0);
+}
+
+TEST(RxCheck, TellsWhatIsMissingOrTooMuch) {
+  RxCheck r;
+  EXPECT_TRUE(r.complete(40, 40)); EXPECT_TRUE(r.complete(52, 40)); EXPECT_FALSE(r.complete(0, 40)); EXPECT_FALSE(r.complete(39, 40));
+  r.started(0); r.started(12);
+  uint8_t p[40]; memset(p, 0x34, sizeof(p));
+  r.content(p, 40); r.content(p, 8); p[39] = 1; r.content(p, 40);
+  char t[150]; r.format(t, sizeof(t), 0, false, 0);
+  EXPECT_STREQ("1 complete, 2 without all data, 1 with more behind, 1 of one byte only, 1 leftovers removed", t);
+  r.format(t, sizeof(t), 13, true, -420);
+  EXPECT_STREQ("; last: gain 13, -420 Hz", t + 91);
+  r = RxCheck{4000000000u, 4000000000u, 4000000000u, 4000000000u, 4000000000u};
+  r.format(t, 20, 13, true, -100000); EXPECT_LT(strlen(t), 20u);
 }
 
 int main(int argc, char** argv) {

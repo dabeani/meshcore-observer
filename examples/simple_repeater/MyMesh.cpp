@@ -722,13 +722,16 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
 #endif
 
 #ifdef WITH_STATISTICS
-  uint8_t rx_sf = _prefs.sf;
+  uint8_t rx_sf = _prefs.sf, rx_gain = 0;
+  int32_t rx_freq = NodeStatistics::kNoFreq;
 #ifdef WITH_MULTI_SF
   rx_sf = radio_driver.getLastRxSF();
+  rx_gain = radio_driver.getLastRxGain();
+  if (!radio_driver.getLastRxFreqError(rx_freq)) rx_freq = NodeStatistics::kNoFreq;
 #endif
   // Not getEstAirtimeFor(): that assumes the main SF.
   StatisticsService::onRx(getRTCClock()->getCurrentTime(), pkt, len, (int)_radio->getLastRSSI(), rx_sf,
-                          NodeStatistics::airtimeMs(rx_sf, _prefs.bw, _prefs.cr, RadioLibWrapper::preambleLengthForSF(rx_sf), len));
+                          NodeStatistics::airtimeMs(rx_sf, _prefs.bw, _prefs.cr, RadioLibWrapper::preambleLengthForSF(rx_sf), len), rx_gain, rx_freq);
 #endif
 
   if (_logging) {
@@ -1999,6 +2002,11 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   if (strcmp(command, "get cad.stats") == 0) {   // see helpers/CadGuard.h
     strcpy(reply, "> ");
     radio_driver.cadGuard().format(reply + 2, 140);
+    return;
+  }
+  if (strcmp(command, "get rx.stats") == 0) {    // see helpers/RxCheck.h
+    strcpy(reply, "> ");
+    radio_driver.formatRxStats(reply + 2, 150);
     return;
   }
 #endif

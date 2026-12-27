@@ -213,6 +213,9 @@ TEST_F(Fixture, WorstCaseFits) {
     RelaySplit& x = c->d.relay_sf[i]; memcpy(x.hash, c->d.relays[i].hash, 3); x.hash_size = 3;
     for (auto& v : x.sf) { v.last = M; v.best_snr4 = -79; for (int k = 0; k < kDays; k++) { v.n[k] = 0xFFFF; v.snr4_sum[k] = -80 * 65535; } }
   }
+  for (int i = 0; i < kMaxNodes; i++) { NodeFreq& x = c->d.node_freq[i]; memcpy(x.key, c->d.nodes[i].key, 8); x.e = FreqError{-1600000, M}; }
+  for (int i = 0; i < kMaxRelays; i++) { RelayFreq& x = c->d.relay_freq[i]; memcpy(x.hash, c->d.relays[i].hash, 3); x.hash_size = 3; x.e = FreqError{-1600000, M}; }
+  for (auto& a : c->d.gain.n) for (auto& v : a) v = M;
   for (int i = 0; i < kSlots; i++) { SlotSplit& x = c->d.slot_sf[i]; x.id = c->d.slots[i].id; for (int k = 0; k < kLanes; k++) { x.tx[k] = 0xFFFF; x.tx_air_ms[k] = 999999; } }
   for (int i = 0; i < kHours; i++) { HourSplit& x = c->d.hour_sf[i]; x.id = c->d.hours[i].id; for (int k = 0; k < kLanes; k++) x.rep[k] = x.first[k] = x.picked[k] = 0xFFFF; }
   for (int i = 0; i < kDays; i++) { FateSplit& x = c->d.fate_sf[i]; x.id = T / 86400 - i; for (auto& a : x.n) for (auto& v : a) v = M; }
@@ -511,6 +514,33 @@ TEST_F(Fixture, SendingAndRepeatingPerSf) {
   EXPECT_EQ(T, j["split"].as<uint32_t>()); ASSERT_EQ(2u, b.size());
   EXPECT_EQ(2, b[0][1]); EXPECT_EQ(1, b[0][2]); EXPECT_EQ(1, b[0][3]);
   EXPECT_EQ(3, b[1][1]); EXPECT_EQ(1, b[1][2]); EXPECT_EQ(2, b[1][3]); EXPECT_EQ(1, b[1][5]);
+}
+
+TEST_F(Fixture, GainAndFrequencyError) {
+  if (!kSplit) GTEST_SKIP();
+  uint8_t count = 0;                                                   // every advert is another one
+  auto hear = [&](uint8_t id, std::vector<uint8_t> path, uint8_t type, uint8_t sf, uint8_t gain, int32_t hz) {
+    std::vector<uint8_t> payload{id, count++};
+    Packet p{false, type, true, 1, (uint8_t)path.size(), path.data(), payload.data(), 2, 40, 20, -90, sf, ms, 100};
+    p.gain = gain; p.freq_hz = hz;
+    c->onPacket(T, p);
+    uint8_t key[32] = {id, 1, 2, 3, 4, 5, 6, 7};
+    if (type == 4) c->onAdvert(T, key, 2, "n", false, 0, 0, (uint8_t)path.size(), false, payload.data(), 2, sf);
+  };
+  hear(1, {}, 4, 7, 13, -1000); hear(1, {}, 4, 7, 13, -2000);          // straight from node 1
+  hear(2, {0x10}, 4, 8, 5, 700);                                       // from relay 10, node 2 stays unknown
+  hear(3, {0x11}, 5, 8, 0, kNoFreq);                                   // a radio that does not tell
+  auto n = json(NODES);
+  EXPECT_EQ(2, n["nodes"][0]["fo"][0]); EXPECT_EQ(-1500, n["nodes"][0]["fo"][1]); EXPECT_TRUE(n["nodes"][1]["fo"].isNull());
+  auto r = n["relays"][0];
+  ASSERT_EQ(7u, r.size()); EXPECT_EQ(0u, r[5].size()); EXPECT_EQ(1, r[6][0]); EXPECT_EQ(700, r[6][1]);
+  EXPECT_EQ(5u, n["relays"][1].size());
+  auto l = json(LIVE);
+  ASSERT_EQ(2u, l["gain"].size()); EXPECT_EQ(7, l["gain"][0][0]); EXPECT_EQ(2, l["gain"][0][13]); EXPECT_EQ(1, l["gain"][1][5]);
+  EXPECT_EQ(T, l["gain_since"].as<uint32_t>());
+  EXPECT_EQ(16u, l["events"][0].size()); EXPECT_EQ(-1000, l["events"][0][15]); EXPECT_EQ(14u, l["events"][3].size());
+  for (int i = 0; i < 200; i++) hear(1, {}, 4, 7, 13, 3000);           // follows a change
+  auto n2 = json(NODES); EXPECT_NEAR(3000, n2["nodes"][0]["fo"][1].as<int>(), 30);
 }
 
 // A file written before the records per SF existed: everything in it stays, the new counts start now.

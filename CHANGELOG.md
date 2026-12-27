@@ -10,6 +10,8 @@ upstream MeshCore `dev` branch, which generally pulls in a new MeshCore software
 
 ### December 2026
 
+- **Fix** — LR2021: bytes left over from a broken-off reception no longer get into the next packet, and packets the radio reports as received although it holds no data for them are dropped; before, they went on as garbage and were counted as received. `get rx.stats` counts both  <sub>2026-12-27</sub>
+- **New** — Statistics tab, Radio (LR2021): the gain the receiver chose for each packet, and which nodes transmit off frequency. Both use what https://github.com/beala/lr2021-re found out about the chip  <sub>2026-12-27</sub>
 - **Fix** — After a firmware upload in the web portal, the node restarts only when the statistics are saved completely; before, it could restart in the middle of it and lose up to an hour  <sub>2026-12-27</sub>
 - **New** — Statistics tab: one switch at the top shows every view for all spreading factors together or for a single one. Nodes, relays, sending, repeating, crossing packets and the reasons for not repeating are now counted per SF as well; statistics collected so far are kept. Home Assistant has the same switch (integration 1.3.0)  <sub>2026-12-27</sub>
 - **Fix** — With extra spreading factors set, a repeater repeats each packet only on the SF it arrived on and answers on the SF of the request; before, everything went out on the main SF, which carried traffic from one SF to another  <sub>2026-12-25</sub>
