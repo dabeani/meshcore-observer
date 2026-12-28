@@ -36,6 +36,7 @@ static uint32_t s_file_number = 0;       // of the newest file; its parity picks
 static uint32_t s_last_save = 0, s_last_piece = 0, s_last_sample = 0;
 static bool s_sampled = false;
 static uint32_t s_tx_air = 0;
+static MedianOf3 s_batt = {};
 static uint32_t s_now = 0, s_now_ms = 0; // the mesh clock (maybe an external RTC), for the web task
 
 static FileWriter* s_out = NULL;         // save in progress
@@ -176,7 +177,7 @@ static void settingsOf(const NodePrefs& p, int16_t* v) {
 void onSample(uint32_t now, int noise, uint16_t batt_mv, uint32_t tx_air_total, const NodePrefs& prefs) {
   if (!s_c) return;
   Sample v;
-  v.noise = (int16_t)noise; v.batt_mv = batt_mv; v.heap_kb = (uint16_t)(ESP.getFreeHeap() / 1024);
+  v.noise = (int16_t)noise; v.batt_mv = s_batt.add(batt_mv); v.heap_kb = (uint16_t)(ESP.getFreeHeap() / 1024);
   // The total can be reset by the operator (clear stats).
   v.tx_air_ms = tx_air_total >= s_tx_air ? tx_air_total - s_tx_air : tx_air_total;
   s_tx_air = tx_air_total;

@@ -24,6 +24,20 @@
 // Pure logic without radio access, host-tested in test/test_multi_sf.
 struct RxCheck {
   uint32_t good = 0, cut = 0, more = 0, same = 0, left = 0;
+  uint32_t cr[2][4] = {{0}};      // packets per coding rate 4/5 to 4/8, on the main SF and on the extra ones
+
+  // The chip's number for a coding rate -> 5 to 8, 0 = unknown. 5 to 7 are the long
+  // interleaved ones (4/5, 4/6, 4/8), which take the same time on air within a few percent.
+  uint8_t codingRate(uint8_t raw, bool extra) {
+    const uint8_t r = raw >= 1 && raw <= 4 ? raw + 4 : raw == 5 || raw == 6 ? raw : raw == 7 ? 8 : 0;
+    if (r) cr[extra][r - 5]++;
+    return r;
+  }
+  void formatCR(char* out, size_t size) const {
+    snprintf(out, size, "main SF: 4/5 %lu, 4/6 %lu, 4/7 %lu, 4/8 %lu; extra SFs: 4/5 %lu, 4/6 %lu, 4/7 %lu, 4/8 %lu",
+             (unsigned long)cr[0][0], (unsigned long)cr[0][1], (unsigned long)cr[0][2], (unsigned long)cr[0][3],
+             (unsigned long)cr[1][0], (unsigned long)cr[1][1], (unsigned long)cr[1][2], (unsigned long)cr[1][3]);
+  }
 
   // Before a packet is read: false = drop it. held: bytes in the memory.
   bool complete(uint16_t held, uint16_t len) {

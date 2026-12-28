@@ -279,6 +279,26 @@ TEST_F(Fixture, FollowsWhatBecomesOfRepeats) {
   EXPECT_STREQ("10ee30", f[2][9][2][3]); EXPECT_EQ(900, f[2][9][2][0]); EXPECT_EQ(700, f[2][8][0][1]);
 }
 
+// Another node carries our packet to an SF we did not send it on: there it is repeated like
+// any other packet and must not count as an own one that came back.
+TEST_F(Fixture, OwnPacketsThatReturnOnAnotherSf) {
+  tx(T, {1}, {}, 8, 2);
+  rx(T, {1}, {0x10}, 4, 2, true, 7); tx(T, {1}, {0x10, 0xEE}, 7, 2);
+  rx(T, {1}, {0x10, 0x20}, 4, 2, true, 7);                  // not through us
+  auto j = json(LIVE); auto r = j["rep"];
+  ASSERT_EQ(2u, r.size());
+  EXPECT_EQ(7, r[0][0]); EXPECT_EQ(1, r[0][1]); EXPECT_EQ(0, r[0][3]); EXPECT_EQ(0, r[0][5]); EXPECT_EQ(0, r[0][6]);
+  EXPECT_EQ(8, r[1][0]); EXPECT_EQ(1, r[1][5]); EXPECT_EQ(0, r[1][6]);
+  rx(T, {1}, {0x10, 0xEE, 0x30}, 4, 2, true, 7); rx(T, {1}, {0x40}, 4, 2, true, 8);
+  auto k = json(LIVE); r = k["rep"];
+  EXPECT_EQ(1, r[0][3]); EXPECT_EQ(0, r[0][6]); EXPECT_EQ(1, r[1][6]);
+}
+
+TEST(MedianOf3, IgnoresASingleWrongReading) {
+  MedianOf3 m = {};
+  EXPECT_EQ(4000, m.add(4000)); EXPECT_EQ(4010, m.add(4010)); EXPECT_EQ(4010, m.add(4768)); EXPECT_EQ(4010, m.add(4005)); EXPECT_EQ(4020, m.add(4020));
+}
+
 TEST_F(Fixture, FindsWhoCarriesPacketsToAnotherSf) {
   typedef std::vector<uint8_t> P;
   auto both = [&](uint8_t id, P a, P b) { rx(T, {id}, a, 4, 5, true, 7, 2); rx(T, {id}, b, 4, 5, true, 8, 2); };

@@ -249,8 +249,17 @@ TEST(RxCheck, TellsWhatIsMissingOrTooMuch) {
   EXPECT_STREQ("1 complete, 2 without all data, 1 with more behind, 1 of one byte only, 1 leftovers removed", t);
   r.format(t, sizeof(t), 13, true, -420);
   EXPECT_STREQ("; last: gain 13, -420 Hz", t + 91);
-  r = RxCheck{4000000000u, 4000000000u, 4000000000u, 4000000000u, 4000000000u};
+  r.good = r.cut = r.more = r.same = r.left = 4000000000u;
   r.format(t, 20, 13, true, -100000); EXPECT_LT(strlen(t), 20u);
+}
+
+TEST(RxCheck, CountsTheSendersCodingRate) {
+  RxCheck r;
+  EXPECT_EQ(0, r.codingRate(0, false)); EXPECT_EQ(5, r.codingRate(1, false)); EXPECT_EQ(8, r.codingRate(4, true));
+  EXPECT_EQ(5, r.codingRate(5, true)); EXPECT_EQ(6, r.codingRate(6, false)); EXPECT_EQ(8, r.codingRate(7, true)); EXPECT_EQ(0, r.codingRate(8, true));
+  char t[150]; r.formatCR(t, sizeof(t));
+  EXPECT_STREQ("main SF: 4/5 1, 4/6 1, 4/7 0, 4/8 0; extra SFs: 4/5 1, 4/6 0, 4/7 0, 4/8 2", t);
+  EXPECT_EQ(529u, MultiSF::airtimeMs(8, 62.5f, 5, 32, 64)); EXPECT_EQ(738u, MultiSF::airtimeMs(8, 62.5f, 8, 32, 64));
 }
 
 int main(int argc, char** argv) {

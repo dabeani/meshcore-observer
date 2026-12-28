@@ -351,6 +351,19 @@ struct Packet {              // what the hooks report
   int32_t freq_hz = kNoFreq; // how far the sender is off
 };
 
+// The middle one of the last three values: a single wrong reading of the battery (seen on
+// a Heltec V3: 4.77 V between readings of 4.0 V) disappears.
+struct MedianOf3 {
+  uint16_t v[3]; uint8_t n;
+  uint16_t add(uint16_t x) {
+    v[0] = v[1]; v[1] = v[2]; v[2] = x;
+    if (n < 3) n++;
+    if (n < 3) return x;
+    const uint16_t lo = v[0] < v[1] ? v[0] : v[1], hi = v[0] < v[1] ? v[1] : v[0];
+    return x < lo ? lo : x > hi ? hi : x;
+  }
+};
+
 struct Sample { int16_t noise; uint16_t batt_mv, heap_kb; uint32_t tx_air_ms; };
 
 inline uint32_t fnv(const uint8_t* p, size_t n, uint32_t h = 2166136261UL) {
@@ -1285,9 +1298,10 @@ private:
       Flow::Rep& r = f->rep[i];
       const int at = r.hops - 1;          // where the path carries our hash
       if (r.picked || r.sf != p.sf) continue;
-      if (f->own ? p.hops == 0 : r.hops == 0 || p.hops <= r.hops || memcmp(p.path + at * p.hash_size, self, p.hash_size) != 0) continue;
+      // hops 0: we made the packet. An own packet that came back on another SF is repeated there like any other.
+      if (r.hops == 0 ? p.hops == 0 : p.hops <= r.hops || memcmp(p.path + at * p.hash_size, self, p.hash_size) != 0) continue;
       r.picked = 1;
-      if (f->own) { d.rep[lane(p.sf)].own_picked++; continue; }
+      if (r.hops == 0) { d.rep[lane(p.sf)].own_picked++; continue; }
       d.rep[lane(p.sf)].picked++;
       if (now) { Hour& h = hour(now); bump(h.rep_picked); if (kSplit) bump(hourSplit(h).picked[lane(p.sf)]); }
     }

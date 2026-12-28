@@ -40,6 +40,20 @@ def test_bridge_adds_up_ids_of_different_length():
     assert model.bridge(live(), nodes) is None
 
 
+def test_never_more_own_packets_back_than_sent():
+    out = {}
+    model._live(live(rep=[[7, 10, 5, 1, 900, 0, 5], [8, 10, 5, 1, 900, 4, 6]]), out)
+    assert out[("own_picked", "8")] == 100 and out[("own_picked", "7")] is None
+
+
+def test_new_nodes_are_unknown_when_the_list_is_full():
+    n = {"k": "87f531aabbccddee", "n": "A", "t": 2, "f": 190000, "l": 195000, "c": 1, "h": 1, "sf": 7, "sm": 128}
+    for most, wanted in ((1, None), (2, 1)):
+        out = {}
+        model._nodes({"now": 200000, "max": most, "nodes": [n], "relays": [], "edges": []}, out)
+        assert out[("nodes_new", "")] == wanted
+
+
 def test_last_hour():
     h = {"now": 7200, "slots": [[300, 99, 0, 0, 99999, 0, 0, 0, []],
                                 [3900, 3, 0, 0, 3300, -110, 4100, 100, [[7, 100, 33000, 4.0]]],

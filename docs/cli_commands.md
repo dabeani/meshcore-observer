@@ -782,6 +782,14 @@ Shown with the help of the measurements in https://github.com/beala/lr2021-re.
 
 ---
 
+#### View the coding rates of the received packets (repeater, Multi SF builds only)
+**Usage:**
+- `get rx.cr`
+
+**Output, since boot:** how many packets were sent with which coding rate, for example `main SF: 4/5 512, 4/6 0, 4/7 0, 4/8 31; extra SFs: 4/5 210, 4/6 0, 4/7 0, 4/8 640`. Every node chooses its own; a receiver copes with all of them. Packets with 4/8 stay on the air about 40 % longer than with 4/5, and the received airtime is counted accordingly.
+
+---
+
 #### View or change the AGC Reset Interval
 **Usage:**
 - `get agc.reset.interval`
