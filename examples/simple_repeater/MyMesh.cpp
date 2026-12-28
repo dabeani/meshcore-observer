@@ -722,17 +722,16 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
 #endif
 
 #ifdef WITH_STATISTICS
-  uint8_t rx_sf = _prefs.sf, rx_cr = _prefs.cr, rx_gain = 0;
+  uint8_t rx_sf = radio_driver.getSpreadingFactor(), rx_gain = 0;
   int32_t rx_freq = NodeStatistics::kNoFreq;
 #ifdef WITH_MULTI_SF
   rx_sf = radio_driver.getLastRxSF();
   rx_gain = radio_driver.getLastRxGain();
-  if (radio_driver.getLastRxCR()) rx_cr = radio_driver.getLastRxCR();   // the sender's, not ours
   if (!radio_driver.getLastRxFreqError(rx_freq)) rx_freq = NodeStatistics::kNoFreq;
 #endif
-  // Not getEstAirtimeFor(): that assumes the main SF.
+  // Airtime from the settings the radio runs on now, not from the saved ones: `tempradio`.
   StatisticsService::onRx(getRTCClock()->getCurrentTime(), pkt, len, (int)_radio->getLastRSSI(), rx_sf,
-                          NodeStatistics::airtimeMs(rx_sf, _prefs.bw, rx_cr, RadioLibWrapper::preambleLengthForSF(rx_sf), len), rx_gain, rx_freq);
+                          _radio->getRxAirtimeFor(len), rx_gain, rx_freq);
 #endif
 
   if (_logging) {
@@ -800,12 +799,14 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
 
 #ifdef WITH_MQTT_BRIDGE
 #ifdef WITH_STATISTICS
-  uint8_t tx_sf = _prefs.sf;
 #ifdef WITH_MULTI_SF
-  tx_sf = txSF(pkt);
+  const uint8_t tx_sf = txSF(pkt);
+  const uint32_t tx_air = radio_driver.getEstAirtimeOnSF(tx_sf, len);
+#else
+  const uint8_t tx_sf = radio_driver.getSpreadingFactor();
+  const uint32_t tx_air = _radio->getEstAirtimeFor(len);
 #endif
-  StatisticsService::onTx(getRTCClock()->getCurrentTime(), pkt, len, tx_sf,
-                          NodeStatistics::airtimeMs(tx_sf, _prefs.bw, _prefs.cr, RadioLibWrapper::preambleLengthForSF(tx_sf), len));
+  StatisticsService::onTx(getRTCClock()->getCurrentTime(), pkt, len, tx_sf, tx_air);
 #endif
   // MQTT bridge: always feed TX packets — bridge decides based on mqtt.tx setting
 #ifdef WITH_MULTI_SF
