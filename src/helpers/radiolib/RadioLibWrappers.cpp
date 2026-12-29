@@ -106,6 +106,12 @@ int RadioLibWrapper::timed(int len, uint8_t sf, float bw) {
   if (len > 0) rxTiming.done(int_micros, sf, bw, len, (int)getLastRSSI());
   return len;
 }
+
+void RadioLibWrapper::noteFail(RxFail::Kind kind, uint8_t sf, float bw, int len) {
+  const uint8_t cr = rxTiming.measure(int_micros, sf, bw, len);
+  const float snr = getLastSNR() * 4;
+  rxFail.add(RxFail::Entry{kind, sf, cr, (int8_t)(snr < -128 ? -128 : snr > 127 ? 127 : snr), (int16_t)getLastRSSI(), (uint16_t)len});
+}
 #endif
 
 void RadioLibWrapper::loop() {
@@ -162,6 +168,9 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
       }
       if (err != RADIOLIB_ERR_NONE) {
         MESH_DEBUG_PRINTLN("RadioLibWrapper: error: readData(%d)", err);
+#ifdef WITH_STATISTICS
+        failed(err, len);
+#endif
         len = 0;
         n_recv_errors++;
       } else {

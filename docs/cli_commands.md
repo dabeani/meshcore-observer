@@ -793,6 +793,19 @@ Shown with the help of the measurements in https://github.com/beala/lr2021-re.
 
 ---
 
+#### View the latest failed receptions (repeater with the Statistics tab)
+**Usage:** `get rx.fail`
+
+**Output:** how many receptions failed since boot, then the latest, newest first: `382: SF8 crc 4/8.0 40B -100 -2.2, SF7 empty 4/0.6 37B -113 -6.7, ...` with SF, reason, measured coding rate (see `get rx.cr.last`), length, RSSI and SNR.
+
+- `crc`: the content is damaged
+- `empty`: the radio chip stopped after the header and kept no data (LR2021)
+- `rejected`: the chip reported no damage, but its "header valid" flag was missing or the packet has no checksum; the driver drops it
+
+Packets whose header could not be read are not reported by the radio and not counted. The Statistics tab shows the failures over time (Radio).
+
+---
+
 #### View or change the AGC Reset Interval
 **Usage:**
 - `get agc.reset.interval`

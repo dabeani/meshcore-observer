@@ -62,6 +62,9 @@ public:
   int recvRaw(uint8_t* bytes, int sz) override {
     return timed(RadioLibWrapper::recvRaw(bytes, sz), getSpreadingFactor(), ((CustomSX1262 *)_radio)->bandwidthKhz);
   }
+  void failed(int err, int len) override {
+    noteFail(err == RADIOLIB_ERR_CRC_MISMATCH ? RxFail::DAMAGED : RxFail::REJECTED, getSpreadingFactor(), ((CustomSX1262 *)_radio)->bandwidthKhz, len);
+  }
   uint32_t getRxAirtimeFor(int len_bytes) override {
     const uint8_t sf = getSpreadingFactor(), cr = rxCR();
     return cr ? MultiSF::airtimeMs(sf, ((CustomSX1262 *)_radio)->bandwidthKhz, cr, preambleLengthForSF(sf), len_bytes)

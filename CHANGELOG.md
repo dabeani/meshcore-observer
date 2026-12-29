@@ -10,6 +10,7 @@ upstream MeshCore `dev` branch, which generally pulls in a new MeshCore software
 
 ### December 2026
 
+- **New** — Statistics tab, Radio: failed receptions of the last 24 hours by reason (too weak, disturbed, broken off, rejected) and their share per hour over 7 days, per spreading factor; `get rx.fail` lists the latest ones  <sub>2026-12-29</sub>
 - **Fix** · **Upstream** — Taken over early from MeshCore `dev`: bounds checks for PATH, TRACE, CONTROL and anonymous requests (malformed packets could make the node read outside its buffers), the SX1262 AGC lock-up under strong interference, restart of receiving after a change of the radio settings, lost packet buffers, floods with 64 hops, ACKs delivered twice, `setperm` with an empty key, transmit budget rounding, ESP32 temperature below 0 °C  <sub>2026-12-29</sub>
 - **New** — The coding rate of each received packet, measured from how long it lasted (`get rx.cr`, `get rx.cr.last`, Statistics tab: Airtime). The received airtime uses it, on SX1262 and LR2021. Seen on a real mesh: 4/5 on SF7, but mostly 4/8 on SF8, whose airtime was shown about a quarter too low  <sub>2026-12-29</sub>
 - **New** — Statistics tab, Device: how often the node had to send although the channel had not become free for 4 seconds  <sub>2026-12-29</sub>

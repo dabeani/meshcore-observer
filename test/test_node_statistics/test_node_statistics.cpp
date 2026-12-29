@@ -221,6 +221,8 @@ TEST_F(Fixture, WorstCaseFits) {
   for (int i = 0; i < kHours; i++) { HourSplit& x = c->d.hour_sf[i]; x.id = c->d.hours[i].id; for (int k = 0; k < kLanes; k++) x.rep[k] = x.first[k] = x.picked[k] = 0xFFFF; }
   for (int i = 0; i < kDays; i++) { FateSplit& x = c->d.fate_sf[i]; x.id = T / 86400 - i; for (auto& a : x.n) for (auto& v : a) v = M; }
   }
+  for (int i = 0; i < kSlots; i++) { SlotFail& x = c->d.slot_fail[(T / kSlotSecs - i) % kSlots]; memset(&x, 0xFF, sizeof(x)); x.id = T / kSlotSecs - i; }
+  for (int i = 0; i < kHours; i++) { HourFail& x = c->d.hour_fail[(T / 3600 - i) % kHours]; memset(&x, 0xFF, sizeof(x)); x.id = T / 3600 - i; }
   for (int k = 0; k < kLanes; k++) c->d.split.floods[k] = c->d.split.crossed[k] = M;
   for (int i = 0; i < kEvents; i++) rx(T, {(uint8_t)i, 7}, std::vector<uint8_t>(48, 0xAB), -76, 15, true, 12, 3);
   for (auto& f : c->flows) if (f.id) { f.t = M; f.copies = f.len = 0xFFFF; f.n_rep = 4; f.key[0] = 1; for (auto& r : f.rep) { r.ms = M; r.sf = 12; r.hops = 64; } }
@@ -424,7 +426,29 @@ TEST(Password, IsRated) {
   for (const char* s : {"tree-42-lamp", "abcdefghijkl", "x7Kq9!mz"}) EXPECT_EQ(2, ratePassword(s)) << s;
 }
 
+TEST_F(Fixture, CountsFailedReceptionsByReason) {
+  auto fail = [&](uint32_t t, RxFail::Kind kind, uint8_t sf, int snr4) { c->onRxFail(t, RxFail::Entry{kind, sf, 50, (int8_t)snr4, -110, 40}); };
+  EXPECT_EQ(0u, json(HISTORY)["fail"].size());
+  fail(1000, RxFail::DAMAGED, 7, 0);                                   // no clock yet
+  fail(T, RxFail::DAMAGED, 7, -31); fail(T, RxFail::DAMAGED, 7, -30);  // SF7 needs -7.5 dB
+  fail(T, RxFail::DAMAGED, 8, -31); fail(T, RxFail::DAMAGED, 8, -41);  // SF8 needs -10 dB
+  fail(T, RxFail::EMPTY, 7, -40); fail(T, RxFail::REJECTED, 8, 40); fail(T, RxFail::REJECTED, 8, 40);
+  Sample s{-110, 4000, 100, 0};
+  c->onSample(T + 600, s);                                             // counted, but none failed
+  auto h = json(HISTORY, T + 600);
+  std::string text;
+  serializeJson(h["fail"][0][1], text); EXPECT_EQ("[[7,1,1,1,0],[8,1,1,0,2]]", text);
+  ASSERT_EQ(2u, h["fail"].size()); EXPECT_EQ(0u, h["fail"][1][1].size());
+  EXPECT_EQ(T / 300 * 300, h["fail"][0][0].as<uint32_t>());
+  text.clear(); serializeJson(h["fail_hours"][0][1], text); EXPECT_EQ("[[7,1,1,1,0],[8,1,1,0,2]]", text);
+  for (int i = 0; i < 400; i++) fail(T + 1200, RxFail::DAMAGED, 7, 0); // more than fit into 5 minutes
+  h = json(HISTORY, T + 1200);
+  EXPECT_EQ(255, h["fail"][2][1][0][2]); EXPECT_EQ(401, h["fail_hours"][0][1][0][2].as<int>() + (h["fail_hours"].size() > 1 ? h["fail_hours"][1][1][0][2].as<int>() : 0));
+  EXPECT_EQ(0u, json(HISTORY, T + 90000)["fail"].size());              // older than a day
+}
+
 TEST_F(Fixture, FileKeepsEverything) {
+  c->onRxFail(T, RxFail::Entry{RxFail::EMPTY, 7, 0, -40, -118, 40});
   c->onDecision(T, LOOP, 8);
   for (uint8_t i = 0; i < 60; i++) { advert(T + i * 700, i, i % 4, "name"); rx(T + i * 700, {i, 9}, {0x10, i}, i, 5, true, 7 + i % 2); }
   for (uint8_t i = 0; i < 5; i++) { onSf(T + 50000, i, 9, 0, 8); rx(T + 50001, {i, 10}, {0x10, i}, i, 5, true, 9); }

@@ -97,6 +97,12 @@ public:
 
 #ifdef WITH_STATISTICS
   bool headerSeen() override { return ((CustomLR2021 *)_radio)->getIrqStatus() & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID; }
+  void failed(int err, int len) override {
+    auto r = (CustomLR2021 *)_radio;
+    uint8_t b[6] = {0};
+    const uint8_t sf = r->readPacketStatus(b, sizeof(b)) == RADIOLIB_ERR_NONE ? detectorSF(b[5]) : 0;
+    noteFail(r->failKind, sf, r->getBandwidthKhz(), len);
+  }
 #endif
 
   int recvRaw(uint8_t* bytes, int sz) override {
@@ -121,7 +127,10 @@ public:
       _rxFreqHz = (int32_t)((uint32_t)b[6] << 24 | (uint32_t)b[7] << 16 | (uint32_t)b[8] << 8) >> 8;
       _rxFreqKnown = true;
     }
-    switch ((b[5] >> 2) & 0x0F) {      // the detector that received it
+    return detectorSF(b[5]);
+  }
+  uint8_t detectorSF(uint8_t b5) const {
+    switch ((b5 >> 2) & 0x0F) {        // the detector that received it
       case 1: return getSpreadingFactor();
       case 2: return _numSideDet > 0 ? _sideDet[0].sf : 0;
       case 4: return _numSideDet > 1 ? _sideDet[1].sf : 0;

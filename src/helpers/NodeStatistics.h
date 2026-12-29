@@ -28,6 +28,7 @@
 #include <string.h>
 #include "MultiSF.h"
 #include "RxTiming.h"
+#include "RxFail.h"
 
 namespace NodeStatistics {
 
@@ -227,6 +228,12 @@ struct FreqError {
 struct NodeFreq { uint8_t key[8]; FreqError e; };              // from adverts heard directly
 struct RelayFreq { uint8_t hash[3], hash_size; FreqError e; };
 struct GainCount { uint32_t since, n[kLanes][kGains]; };
+// Receptions that failed (see RxFail.h), beside Slot and Hour. A record exists for every
+// period in which they were counted, also when there were none.
+// WEAK: damaged, signal below what the SF needs. DISTURBED: damaged although strong enough.
+enum Failure : uint8_t { WEAK, DISTURBED, BROKEN_OFF, REJECTED, kFailures };
+struct SlotFail { uint32_t id; uint8_t n[kLanes][kFailures]; };
+struct HourFail { uint32_t id; uint16_t n[kLanes][kFailures]; };
 template <int N> struct SplitSize { static const int n = kSplit ? N : 1; };
 
 struct Data : Totals {       // what is saved
@@ -251,6 +258,8 @@ struct Data : Totals {       // what is saved
   NodeFreq node_freq[SplitSize<kMaxNodes>::n];       // index and ID as above
   RelayFreq relay_freq[SplitSize<kMaxRelays>::n];
   GainCount gain;
+  SlotFail slot_fail[kSlots];                        // same index as the slot or hour
+  HourFail hour_fail[kHours];
 };
 
 struct Event {
@@ -553,6 +562,17 @@ public:
   }
 
   void onTxFail() { d.tx_fail++; }
+
+  void onRxFail(uint32_t now, const RxFail::Entry& e) {
+    now = validTime(now);
+    if (!now) return;
+    const int limit4 = -10 * (e.sf - 4);           // dB * 4: -7.5 dB on SF7, 2.5 dB less per step
+    const Failure f = e.kind == RxFail::EMPTY ? BROKEN_OFF : e.kind == RxFail::REJECTED ? REJECTED
+                      : e.sf >= 5 && e.snr4 < limit4 ? WEAK : DISTURBED;
+    const int k = lane(e.sf);
+    bump(failRecord(d.slot_fail, now / kSlotSecs).n[k][f]);
+    bump(failRecord(d.hour_fail, now / 3600).n[k][f]);
+  }
   // Since boot, not saved:
   uint32_t forced = 0;     // sent although the channel did not become free
   RxTiming timing;         // coding rates of the received packets
@@ -654,6 +674,7 @@ public:
     s->noise = v.noise; s->batt_mv = v.batt_mv; s->heap_kb = v.heap_kb;
     s->tx_air_ms += v.tx_air_ms;
     hour(now);
+    failRecord(d.slot_fail, now / kSlotSecs); failRecord(d.hour_fail, now / 3600);
   }
 
   // ---- JSON for /api/statistics ----
@@ -999,10 +1020,38 @@ private:
           w.put(comma(c), "[", c.i - 1, ",", h.n, ","); perSf(w, h.rx); w.put("]");
           return true;
         }
+        w.put("],\"fail\":[");
+        return nextSection(c);
+      case 4:                // failed receptions, 5 minutes: [time,[[sf,too weak,disturbed,broken off,rejected],...]]
+        if (failJson(c, w, d.slot_fail, kSlotSecs)) return true;
+        w.put("],\"fail_hours\":[");
+        return nextSection(c);
+      case 5:                // the same per hour
+        if (failJson(c, w, d.hour_fail, 3600)) return true;
         w.put("]}");
         return nextSection(c);
       default: return false;
     }
+  }
+  template <typename T, int N> bool failJson(Cursor& c, Writer& w, const T (&a)[N], uint32_t secs) const {
+    uint32_t id;
+    while (period(c, N, secs, &id)) {
+      const T& x = a[id % N];
+      if (x.id != id) continue;
+      w.put(comma(c), "[", id * secs, ",[");
+      const char* sep = "";
+      eachSf([&](int k, uint8_t sf) {
+        uint32_t all = 0;
+        for (int i = 0; i < kFailures; i++) all += x.n[k][i];
+        if (!all) return;
+        w.put(sep, "[", sf); sep = ",";
+        for (int i = 0; i < kFailures; i++) w.put(",", x.n[k][i]);
+        w.put("]");
+      });
+      w.put("]]");
+      return true;
+    }
+    return false;
   }
 
   const Flow* flowById(uint32_t id) const {
@@ -1057,7 +1106,7 @@ public:
   // ---- saved file, see FileWriter ----
   struct Section { void* at; uint16_t size, count; };
 
-  static const int kSections = 22;
+  static const int kSections = 24;
   // The lanes' meaning (10) last: a lane that comes into use while saving is then empty
   // in the records written before, never the other way round.
   static int sectionAt(int place) { return place < 10 ? place : place < kSections ? place + 1 : 10; }
@@ -1074,6 +1123,7 @@ public:
       case 19: return Section{&d.split, (uint16_t)sizeof(TotalSplit), 1};
       case 20: return sec(d.node_freq); case 21: return sec(d.relay_freq);
       case 22: return Section{&d.gain, (uint16_t)sizeof(GainCount), 1};
+      case 23: return sec(d.slot_fail); case 24: return sec(d.hour_fail);
       default: return Section{NULL, 0, 0};
     }
   }
@@ -1084,7 +1134,8 @@ public:
       case 7: return d.cross[i].count; case 11: return d.fate[i].id; case 12: return d.changes[i].t;
       case 14: return splitOf(d.nodes[i]) != NULL; case 15: return splitOf(d.relays[i]) != NULL;
       case 16: return d.slot_sf[i].id; case 17: return d.hour_sf[i].id; case 18: return d.fate_sf[i].id;
-      case 20: return freqOf(d.nodes[i]) != NULL; case 21: return freqOf(d.relays[i]) != NULL; default: return true;
+      case 20: return freqOf(d.nodes[i]) != NULL; case 21: return freqOf(d.relays[i]) != NULL;
+      case 23: return d.slot_fail[i].id; case 24: return d.hour_fail[i].id; default: return true;
     }
   }
 
@@ -1110,6 +1161,7 @@ private:
   }
 
   static void add(uint32_t& a, uint32_t b) { a += b; }
+  static void add(uint8_t& a, uint8_t b) { a = (uint8_t)(a + b > 0xFF ? 0xFF : a + b); }
   static void add(int32_t& a, int32_t b) { a += b; }
   static void add(uint16_t& a, uint16_t b) { a = (uint16_t)(a + b > 0xFFFF ? 0xFFFF : a + b); }
   template <typename T> static void move(T* v, int from, int to) { add(v[to], v[from]); v[from] = 0; }
@@ -1144,6 +1196,8 @@ private:
     for (HourSplit& x : d.hour_sf) { move(x.rep, from, to); move(x.first, from, to); move(x.picked, from, to); }
     for (FateSplit& x : d.fate_sf) for (int i = 0; i < kDecisions; i++) { x.n[to][i] += x.n[from][i]; x.n[from][i] = 0; }
     for (int i = 0; i < kGains; i++) { d.gain.n[to][i] += d.gain.n[from][i]; d.gain.n[from][i] = 0; }
+    for (SlotFail& x : d.slot_fail) for (int i = 0; i < kFailures; i++) { add(x.n[to][i], x.n[from][i]); x.n[from][i] = 0; }
+    for (HourFail& x : d.hour_fail) for (int i = 0; i < kFailures; i++) { add(x.n[to][i], x.n[from][i]); x.n[from][i] = 0; }
     move(d.split.floods, from, to); move(d.split.crossed, from, to); join(d.split.before, from, to);
   }
 
@@ -1193,6 +1247,11 @@ private:
     if (!kSplit || !r.hash_size) return NULL;
     const RelayFreq& x = d.relay_freq[&r - d.relays];
     return x.e.n && x.hash_size == r.hash_size && memcmp(x.hash, r.hash, r.hash_size) == 0 ? &x.e : NULL;
+  }
+  template <typename T, int N> static T& failRecord(T (&a)[N], uint32_t id) {
+    T& x = a[id % N];
+    if (x.id != id) { memset(&x, 0, sizeof(x)); x.id = id; }
+    return x;
   }
   SlotSplit& slotSplit(const Slot* s) {
     SlotSplit& x = d.slot_sf[s - d.slots];
@@ -1257,6 +1316,7 @@ private:
   }
 
   static void bump(uint16_t& v) { if (v != 0xFFFF) v++; }
+  static void bump(uint8_t& v) { if (v != 0xFF) v++; }
 
   Slot* slot(uint32_t now) {
     uint32_t id = now / kSlotSecs;

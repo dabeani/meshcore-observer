@@ -5,6 +5,7 @@
 #include "helpers/CadGuard.h"
 #include "helpers/RxCheck.h"
 #include "helpers/RxTiming.h"
+#include "helpers/RxFail.h"
 #include "helpers/MultiSFMeshTables.h"
 #include "helpers/StaticPoolPacketManager.cpp"
 
@@ -264,6 +265,37 @@ static uint8_t timedCR(RxTiming& t, uint32_t& now, uint8_t sf, uint8_t cr, int l
   const uint8_t r = t.done(now, sf, 62.5f, len, -90);
   now += 100000;
   return r;
+}
+
+TEST(RxFail, HandsEachOutOnceAndNamesTheLatest) {
+  RxFail f;
+  RxFail::Entry e;
+  char s[160];
+  EXPECT_FALSE(f.take(e));
+  f.formatLast(s, sizeof(s)); EXPECT_STREQ("0", s);
+  f.add({RxFail::DAMAGED, 8, 80, -34, -119, 61});
+  f.add({RxFail::EMPTY, 7, 50, 2, -80, 200});
+  f.formatLast(s, sizeof(s)); EXPECT_STREQ("2: SF7 empty 4/5.0 200B -80 0.5, SF8 crc 4/8.0 61B -119 -8.5", s);
+  f.formatLast(s, 40); EXPECT_STREQ("2: SF7 empty 4/5.0 200B -80 0.5", s);
+  ASSERT_TRUE(f.take(e)); EXPECT_EQ(8, e.sf);
+  ASSERT_TRUE(f.take(e)); EXPECT_EQ(RxFail::EMPTY, e.kind);
+  EXPECT_FALSE(f.take(e));
+  for (int i = 0; i < 12; i++) f.add({RxFail::DAMAGED, 7, 0, 0, 0, (uint16_t)i});      // more than are kept
+  int n = 0;
+  while (f.take(e)) EXPECT_EQ(4 + n++, e.len);
+  EXPECT_EQ(8, n); EXPECT_EQ(14u, f.count());
+  f.formatLast(s, sizeof(s)); EXPECT_LT(strlen(s), sizeof(s));
+}
+
+TEST(RxTiming, MeasuresWithoutCounting) {
+  RxTiming t;
+  const uint32_t step = (MultiSF::airtimeMs(8, 62.5f, 8, 16, 60) - MultiSF::airtimeMs(8, 62.5f, 5, 16, 60)) * 1000 / 3;
+  t.poll(98000, false); t.poll(100000, true);
+  EXPECT_NEAR(80, t.measure(99000 + step * 8, 8, 62.5f, 60), 1);
+  t.poll(98000, false); t.poll(100000, true);
+  EXPECT_GT(t.measure(99000 + step * 8, 7, 62.5f, 60), 100);   // the wrong SF does not fit any coding rate
+  EXPECT_EQ(0, t.measure(200000, 8, 62.5f, 60));               // no header seen
+  EXPECT_EQ(0u, t.seen[3][3]); EXPECT_EQ(0u, t.unclear[3]);
 }
 
 TEST(RxTiming, FindsTheCodingRate) {

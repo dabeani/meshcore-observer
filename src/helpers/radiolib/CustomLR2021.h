@@ -3,6 +3,7 @@
 #include <RadioLib.h>
 #include "MeshCore.h"
 #include "helpers/RxCheck.h"
+#include "helpers/RxFail.h"
 
 class CustomLR2021 : public LR2021 {
   uint32_t _preambleMillis = 66;
@@ -110,6 +111,7 @@ class CustomLR2021 : public LR2021 {
 
     // LOCAL ADDITION: see helpers/RxCheck.h
     RxCheck rxCheck;
+    RxFail::Kind failKind = RxFail::DAMAGED;    // of the last packet, if readData() returned an error
     int16_t readPacketStatus(uint8_t* b, size_t n) { return SPIcommand(RADIOLIB_LR2021_CMD_GET_LORA_PACKET_STATUS, false, b, n); }
     void emptyRxFifo() {
       uint16_t held = 0;
@@ -118,13 +120,18 @@ class CustomLR2021 : public LR2021 {
     }
     int16_t readData(uint8_t* data, size_t len) override {
       const uint32_t irq = getIrqStatus();
-      if (!(irq & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID) || (irq & RADIOLIB_LR2021_IRQ_CRC_ERROR))
-        return LR2021::readData(data, len);     // reports the error itself; the length means nothing then
       const size_t length = getPacketLength();
       uint16_t held = 0;
+      failKind = RxFail::REJECTED;
+      if (!(irq & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID) || (irq & RADIOLIB_LR2021_IRQ_CRC_ERROR)) {
+        if (irq & RADIOLIB_LR2021_IRQ_CRC_ERROR) failKind = RxFail::DAMAGED;
+        else if (getRxFifoLevel(&held) == RADIOLIB_ERR_NONE && held < length) failKind = RxFail::EMPTY;
+        return LR2021::readData(data, len);     // reports the error itself
+      }
       if (getRxFifoLevel(&held) == RADIOLIB_ERR_NONE && !rxCheck.complete(held, length)) {
         clearRxFifo();
         clearIrqState(RADIOLIB_LR2021_IRQ_ALL);
+        failKind = RxFail::EMPTY;
         return RADIOLIB_ERR_LORA_HEADER_DAMAGED;
       }
       int16_t status = LR2021::readData(data, len);

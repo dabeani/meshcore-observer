@@ -304,15 +304,15 @@ function lines(id,series,times,opt){
   var t0=times[0],t1=times[times.length-1],X=function(t){return l+(t-t0)/Math.max(1,t1-t0)*(w-l-6)},Y=function(v){return h-(v-lo)/(hi-lo)*(h-8)};
   s='<svg viewBox="0 0 '+w+" "+(h+20)+'" height="'+(h+20)+'" role="img">'+yAxis(w,h,l,lo,hi,opt.fmt);
   series.forEach(function(r,k){var d="",a="",px=0,open=false,pt=0;
-    r.vals.forEach(function(v,i){if(v==null)return;var x=X(times[i]),y=Y(v),gap=!open||times[i]-pt>1200;
+    r.vals.forEach(function(v,i){if(v==null)return;var x=X(times[i]),y=Y(v),gap=!open||times[i]-pt>(opt.gap||1200);
       if(gap&&open)a+="L"+px+" "+h+"z";
       d+=(gap?"M":"L")+x.toFixed(1)+" "+y.toFixed(1);a+=(gap?"M"+x.toFixed(1)+" "+h+"L":"L")+x.toFixed(1)+" "+y.toFixed(1);open=true;px=x.toFixed(1);pt=times[i]});
     if(series.length===1)s+='<path d="'+a+"L"+px+" "+h+'z" fill="'+r.color+'" opacity=".12"/>';
     s+='<path d="'+d+'" fill="none" stroke="'+r.color+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'});
-  for(var g=0;g<=4;g++){var t=t0+(t1-t0)*g/4;s+='<text x="'+X(t)+'" y="'+(h+16)+'" text-anchor="'+(g===0?"start":g===4?"end":"middle")+'">'+hm(t)+"</text>"}
+  for(var g=0,by=opt.at&&w<560?4:1;g<=4;g+=by){var t=t0+(t1-t0)*g/4;s+='<text x="'+X(t)+'" y="'+(h+16)+'" text-anchor="'+(g===0?"start":g===4?"end":"middle")+'">'+(opt.at||hm)(t)+"</text>"}
   var cw=(w-l)/times.length;
   times.forEach(function(t,i){s+='<rect class="hv" x="'+(X(t)-cw/2)+'" y="0" width="'+Math.max(cw,3)+'" height="'+h+'" fill="transparent" data-x="'+X(t)+'" data-tip="'
-    +esc(hm(t)+series.map(function(r){return r.vals[i]==null?"":"\n"+r.name+": "+opt.fmt(r.vals[i])}).join(""))+'"/>'});
+    +esc((opt.at||hm)(t)+series.map(function(r){return r.vals[i]==null?"":"\n"+r.name+": "+opt.fmt(r.vals[i])}).join(""))+'"/>'});
   return s+'<line class="cross" y1="0" y2="'+h+'" stroke="#5f7596" style="display:none"/></svg>'+(series.length>1?legend(series.map(function(r){return[r.name,r.color]})):"");
 }
 function ranked(rows,max){   // [label, value, text, tip]
@@ -341,6 +341,7 @@ var LAYOUT={
   traffic:function(){return'<div class="sx-grid">'+card("t24",T("Received packets, last 24 hours"),T("By spreading factor"),"w")+card("heat",T("The last 7 days"),T("Received packets per hour"),"w")+card("week",T("A typical week"),T("When it is usually busy"),"w")
     +card("types",T("Packet types"),T("All received packets"))+card("hops",T("How far packets travelled"),T("Relays passed before reaching this node (flood packets)"))+card("mix",T("Traffic mix"),T("Since the statistics began"),"w")+"</div>"},
   radio:function(){return'<div class="sx-grid">'+card("air",T("Airtime"),T("Share of time spent sending and receiving"))+card("noise",T("Noise floor"),T("Lower is better"))
+    +card("fail",T("Failed receptions, last 24 hours"),T("Packets whose start was understood, but not the rest"),"w sx-hide")+card("fweek",T("Share of failed receptions, last 7 days"),T("Per hour, of all packets that began"),"w sx-hide")
     +card("scatter",T("Signal of recent packets"),T("RSSI and SNR of each packet"))+card("comp",T("Range by direction"),T("How far you hear without a relay in between"))+card("hist",T("Signal quality"),T("Received packets by SNR"))+card("asnr",T("Average SNR"),T("Last 24 hours"))
     +card("gain",T("Receiver gain"),T("How far the receiver turned itself up for each packet"),"sx-hide")+card("foff",T("Transmitters off frequency"),T("Compared with the middle of all nodes heard directly"),"sx-hide")+"</div>"},
   nodes:function(){return'<div class="sx-c w"><div class="sx-bar"><input type="text" id="sx-find" placeholder="'+T("Search name or key")+'" aria-label="'+T("Search nodes")+'"><span class="sub" id="sx-ncount" style="margin:0"></span></div><div class="sx-scroll" id="sx-ntable" style="max-height:640px"></div></div>'},
@@ -846,10 +847,33 @@ function drawRadio(){
   }else put("scatter",empty(T("No packets yet.")));
   if(L){var hh=totArr("hist",20),ser=sfSeries(function(f){var x=per(f);return x?x.hist:hh.map(function(){return 0})});
     chart("hist",bars("hist",ser,hh.map(function(_,i){return i%5===0?String(-20+i*2):""}),hh.map(function(v,i){return T("{0} to {1} dB",-20+i*2,-18+i*2)+"\n"+pks(v)+parts(ser,i)}),{h:200}),[T("SNR from (dB)"),T("Packets")].concat(ser.length>1?ser.map(function(x){return x.name}):[]),hh.map(function(v,i){return[-20+i*2,v].concat(ser.length>1?ser.map(function(x){return x.vals[i]}):[])}))}
-  drawGain();drawOff();
+  drawFail();drawGain();drawOff();
 }
 function show(id,on){q("#sx-"+id).closest(".sx-c").classList.toggle("sx-hide",!on)}
 // Only some radios report the next two (LR2021); without data the cards stay hidden.
+// H.fail, H.fail_hours: [time,[[sf,too weak,disturbed,broken off,rejected],...]], one entry for every period
+// in which failures were counted. The first one is left out: counting began somewhere within it.
+function drawFail(){
+  var a=((H&&H.fail)||[]).slice(1),wk=((H&&H.fail_hours)||[]).slice(1);show("fail",a.length);show("fweek",wk.length>1);
+  if(a.length){
+    var why=[[T("Too weak"),"#9887ef"],[T("Disturbed"),"#d28e05"],[T("Broken off"),"#00a888"],[T("Rejected"),"#c65bd6"]],at={};
+    H.slots.forEach(function(s){at[s[0]]=rowSum(s[8],1)});
+    var per5=width("fail")<600?12:6,n=288/per5,t1=Math.floor(nowS()/300)*300,g=[],every=Math.ceil(n/8),i;
+    for(i=0;i<n;i++)g.push({t:t1-(n-1-i)*per5*300-(per5-1)*300,ok:0,c:[0,0,0,0],on:0});
+    a.forEach(function(x){var o=g[n-1-Math.floor((t1-x[0])/300/per5)];if(!o)return;o.on=1;o.ok+=at[x[0]]||0;why.forEach(function(_,j){o.c[j]+=rowSum(x[1],j+1)})});
+    var ser=why.map(function(y,j){return{name:y[0],color:y[1],vals:g.map(function(o){return o.c[j]})}}).filter(function(s){return sum(s.vals)}),all=sum(ser.map(function(s){return sum(s.vals)})),ok=sum(g.map(function(o){return o.ok}));
+    function share(o){return pct(sum(o.c),sum(o.c)+o.ok)}
+    chart("fail",(all?bars("fail",ser,g.map(function(o,k){return k%every===Math.floor(every/2)?hm(o.t):""}),g.map(function(o){return hm(o.t)+" – "+hm(o.t+per5*300)+"\n"+(o.on?T("Failed: {0} ({1})",sum(o.c),share(o))+ser.map(function(s){return"\n"+s.name+": "+s.vals[g.indexOf(o)]}).join("")+"\n"+T("Received: {0}",o.ok):T("not counted"))}),{h:190}):empty(T("None failed.")))
+      +'<p class="sx-expl"><b>'+T("{0} of the receptions failed since {1}.",pct(all,all+ok),when(a[0][0]))+"</b> "
+      +[T("Too weak: the signal was below what this spreading factor needs."),T("Disturbed: strong enough, but damaged, for example because two nodes sent at the same time."),T("Broken off: the radio chip stopped after the start of the packet."),
+        T("Rejected: the radio chip reported no damage, but the software could not be sure of it and dropped the packet.")].filter(function(_,j){return sum(g.map(function(o){return o.c[j]}))}).join(" ")
+      +" "+T("Often another copy of the same packet arrives undamaged. Packets that are lost before their start is understood go unnoticed.")+"</p>",
+      [T("From"),T("Received"),T("Share")].concat(ser.map(function(s){return s.name})),g.map(function(o,k){return o.on?[when(o.t),o.ok,share(o)].concat(ser.map(function(s){return s.vals[k]})):null}).filter(Boolean).reverse())}
+  if(wk.length>1){
+    var by={},TM=wk.map(function(x){return x[0]}),many=sfAll().length>1;H.hours.forEach(function(x){by[x[0]]=x[1]});
+    var ls=sfOn().map(function(f){return{name:sfName(f),color:SFC[f],vals:wk.map(function(x){var b=sum(((x[1]||[]).filter(function(y){return y[0]===f})[0]||[0]).slice(1)),r=rowSf(by[x[0]],f,1);return b+r>=10?b/(b+r)*100:null})}}).filter(function(s){return s.vals.some(function(v){return v!=null})});
+    chart("fweek",ls.length?lines("fweek",ls,TM,{zero:1,gap:5400,at:when,fmt:function(v){return pc(v,0)}}):empty(T("No data yet.")),[T("Time")].concat(ls.map(function(s){return s.name})),TM.map(function(t,k){return[when(t)].concat(ls.map(function(s){return s.vals[k]==null?"—":pc(s.vals[k],0)}))}).reverse())}
+}
 function drawGain(){
   var g=((L&&L.gain)||[]).filter(function(x){return hit(x[0])});show("gain",g.length);if(!g.length)return;
   var one=[];for(var i=1;i<14;i++)one.push(i);
@@ -1452,7 +1476,7 @@ function poll(){
     var t=Date.now();
     if(view==="replay"&&t>due.flows)return part("flows").then(function(f){R.list=f.flows;due.flows=t+5000;var x=R.f&&R.on===F&&flowList().filter(function(y){return y[0]===R.f[0]})[0];if(x)pickFlow(x)});
     if(t>due.nodes)return part("nodes"+(q1=since(N,"n"))).then(function(n){if(q1){n.nodes=merge(N.nodes,n.nodes,function(x){return x.k});n.relays=merge(N.relays,n.relays,function(x){return x[0]});n.edges=merge(N.edges,n.edges,function(x){return x[0]+">"+x[1]})}N=n;byKey={};n.nodes.forEach(function(x){byKey[x.k]=x});buildCanon();due.nodes=t+20000});
-    if(t>due.history)return part("history"+(q1=since(H,"h"))).then(function(h){if(q1){var at=function(x){return x[0]};h.slots=merge(H.slots,h.slots,at,288);h.hours=merge(H.hours,h.hours,at,168);h.week=merge(H.week,h.week,at,168)}H=h;due.history=t+60000});
+    if(t>due.history)return part("history"+(q1=since(H,"h"))).then(function(h){if(q1){var at=function(x){return x[0]};h.slots=merge(H.slots,h.slots,at,288);h.hours=merge(H.hours,h.hours,at,168);h.week=merge(H.week,h.week,at,168);if(h.fail){h.fail=merge(H.fail||[],h.fail,at,288);h.fail_hours=merge(H.fail_hours||[],h.fail_hours,at,168)}}H=h;due.history=t+60000});
     if(!U&&!A.busy&&!HOST)return part("setup").then(function(u){U=u});
     if(t>due.stats)return api("/api/stats",{timeout:6000}).then(function(s){if(s.state==="pending"){due.stats=t+1500;return}S=s;due.stats=t+10000});
   }).then(function(){findHome();draw()}).catch(function(e){due.all=0;if(e.message==="auth"){stop();return}setLive(false,T("no connection, retrying"))})

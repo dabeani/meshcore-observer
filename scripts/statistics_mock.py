@@ -214,7 +214,13 @@ class Sim:
             if SPLIT == "" or SPLIT == "late" and k < 24:
                 hours[-1].append([[sf, n, int(n * .55), int(n * .3)] for sf, n in split(rep)])
         week = [[(t // 3600 + 72) % 168, 3, [[x[0], x[1] * 3] for x in rows]] for t, rows, *_ in hours]
-        return {"now": now, "step": 300, "slots": slots, "hours": hours, "week": week}
+        out = {"now": now, "step": 300, "slots": slots, "hours": hours, "week": week}
+        if not os.environ.get("MOCK_OLD_FIRMWARE"):  # [time, [[sf, too weak, disturbed, broken off, rejected] ...]]
+            def fail(rows):
+                return [[sf, int(n * r.uniform(.08, .16)), int(n * r.uniform(.05, .3)), int(n * .2) if sf == 7 else 0, int(n * .08) if sf == 8 else 0] for sf, n in rows]
+            out["fail"] = [[s[0], fail([x[:2] for x in s[8]])] for s in slots[-200:]]
+            out["fail_hours"] = [[h[0], fail(h[1])] for h in hours[-60:]]
+        return out
 
 
 SELF = "ee0142"
@@ -294,6 +300,9 @@ def reply(query):
         d = SIM.history()
         d["slots"] = [x for x in d["slots"] if x[0] + 300 > since]
         d["hours"] = [x for x in d["hours"] if x[0] + 3600 > since]
+        if "fail" in d:
+            d["fail"] = [x for x in d["fail"] if x[0] + 300 > since]
+            d["fail_hours"] = [x for x in d["fail_hours"] if x[0] + 3600 > since]
         if since:
             d["week"] = [x for x in d["week"] if x[0] == (d["now"] // 3600 + 72) % 168]
         return d

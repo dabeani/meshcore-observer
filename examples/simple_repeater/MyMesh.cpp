@@ -2033,6 +2033,11 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     radio_driver.rxTiming.formatLast(reply + 2, 155);
     return;
   }
+  if (strcmp(command, "get rx.fail") == 0) {     // see helpers/RxFail.h
+    strcpy(reply, "> ");
+    radio_driver.rxFail.formatLast(reply + 2, 155);
+    return;
+  }
 #endif
 
   // handle ACL related commands
@@ -2170,6 +2175,7 @@ void MyMesh::loop() {
 #endif
 
 #ifdef WITH_STATISTICS
+  for (RxFail::Entry e; radio_driver.rxFail.take(e);) StatisticsService::onRxFail(getRTCClock()->getCurrentTime(), e);
   if (StatisticsService::sampleDue()) {
     StatisticsService::onSample(getRTCClock()->getCurrentTime(), (int)_radio->getNoiseFloor(), board.getBattMilliVolts(), getTotalAirTime(), _prefs);
     StatisticsService::setRadio(getNumForced(), radio_driver.rxTiming);

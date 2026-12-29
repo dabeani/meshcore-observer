@@ -4,6 +4,7 @@
 #include <RadioLib.h>
 #ifdef WITH_STATISTICS
 #include <helpers/RxTiming.h>
+#include <helpers/RxFail.h>
 #endif
 
 #ifdef USE_CC310_HW_CRYPTO
@@ -37,6 +38,8 @@ protected:
   virtual bool headerSeen() { return false; }              // the header of a packet that is still arriving
   void pollHeader();
   int timed(int len, uint8_t sf, float bw);                // call with the result of recvRaw()
+  virtual void failed(int err, int len) {}                 // a reception failed; calls noteFail()
+  void noteFail(RxFail::Kind kind, uint8_t sf, float bw, int len);
   uint8_t rxCR() const { return rxTiming.rate(); }         // of the last packet, 0 = unknown
 #else
   uint8_t rxCR() const { return 0; }
@@ -53,6 +56,7 @@ public:
 
 #ifdef WITH_STATISTICS
   RxTiming rxTiming;
+  RxFail rxFail;
 #endif
 
   void begin() override;

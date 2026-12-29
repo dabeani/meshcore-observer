@@ -33,21 +33,29 @@ public:
     _polled = now;
   }
 
-  // The packet has ended. 0 = unclear.
-  uint8_t done(uint32_t end, uint8_t sf, float bw, int len, int rssi) {
+  // The packet has ended: its coding rate in tenths, 50 = 4/5. 0 = the header's end is not known well enough.
+  uint8_t measure(uint32_t end, uint8_t sf, float bw, int len) {
     const bool header = _header;
     _header = false;
-    _rate = 0;
     if (sf < 5 || sf > 12 || len <= 0) return 0;
-    uint8_t cr = 0, tenths = 0;
+    uint8_t tenths = 0;
     // n symbols in us: what one step of the coding rate adds
     const uint32_t step = (MultiSF::airtimeMs(sf, bw, 8, 16, len) - MultiSF::airtimeMs(sf, bw, 5, 16, len)) * 1000UL / 3;
     if (header && step && _to - _from <= step / 3) {
       const uint32_t took = end - (_from + (_to - _from) / 2);
       const uint32_t t = (uint32_t)((uint64_t)took * 10 / step);
       if (t < 200) tenths = (uint8_t)t;
-      for (uint8_t c = 5; c <= 8; c++) if (tenths + 3 >= c * 10 && tenths <= c * 10 + 3) cr = c;
     }
+    return tenths;
+  }
+
+  // The same, and counts it. 0 = unclear.
+  uint8_t done(uint32_t end, uint8_t sf, float bw, int len, int rssi) {
+    const uint8_t tenths = measure(end, sf, bw, len);
+    _rate = 0;
+    if (sf < 5 || sf > 12 || len <= 0) return 0;
+    uint8_t cr = 0;
+    for (uint8_t c = 5; c <= 8; c++) if (tenths + 3 >= c * 10 && tenths <= c * 10 + 3) cr = c;
     if (cr) seen[sf - 5][cr - 5]++; else unclear[sf - 5]++;
     _rate = cr ? cr : usual(sf);
     _last[_n++ % kLast] = Last{tenths, sf, (int16_t)rssi};
