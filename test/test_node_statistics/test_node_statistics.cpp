@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "helpers/BattWindow.h"
 #include "helpers/NodeStatistics.h"
 
 using namespace NodeStatistics;
@@ -443,6 +444,19 @@ TEST_F(Fixture, FileKeepsEverything) {
     Memory bad; bad.s = m.s; bad.s[at] ^= 0x10; EXPECT_FALSE(readFile(bad, &number, NULL));
     bad.at = 0; bad.s = m.s.substr(0, at); EXPECT_FALSE(readFile(bad, &number, NULL));
   }
+}
+
+TEST(BattWindow, TellsABatteryFromAChargerWithoutOne) {
+  BattWindow none, batt, weak, empty;
+  static const int saw[] = {946, 907, 893, 871, 858, 844, 830, 814, 801, 788, 777, 762, 750};   // recorded on a Heltec V3
+  for (int i = 0; i < 100; i++) none.add(saw[i % 13]);
+  EXPECT_EQ(0, none.result());
+  for (int i = 0; i < 100; i++) batt.add(i % 25 == 3 ? 1150 : 940 + i % 9);                      // noise and a few spikes
+  EXPECT_NEAR(944, batt.result(), 10);
+  for (int i = 0; i < 100; i++) weak.add(780 - i / 5);                                            // sags while sending
+  EXPECT_NEAR(770, weak.result(), 3);
+  EXPECT_EQ(0, empty.result());
+  batt.add(1); EXPECT_NEAR(944, batt.result(), 10);
 }
 
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }

@@ -2,6 +2,9 @@
 
 #include <Mesh.h>
 #include <RadioLib.h>
+#ifdef WITH_STATISTICS
+#include <helpers/RxTiming.h>
+#endif
 
 #ifdef USE_CC310_HW_CRYPTO
 #include <Adafruit_nRFCrypto.h>
@@ -30,6 +33,14 @@ protected:
   virtual bool isReceivingPacket() =0;
   virtual bool lastRxHadCRC() { return true; }
   virtual void doResetAGC();
+#ifdef WITH_STATISTICS   // LOCAL ADDITION, see RxTiming.h
+  virtual bool headerSeen() { return false; }              // the header of a packet that is still arriving
+  void pollHeader();
+  int timed(int len, uint8_t sf, float bw);                // call with the result of recvRaw()
+  uint8_t rxCR() const { return rxTiming.rate(); }         // of the last packet, 0 = unknown
+#else
+  uint8_t rxCR() const { return 0; }
+#endif
 
 public:
   RadioLibWrapper(PhysicalLayer& radio, mesh::MainBoard& board)
@@ -39,6 +50,10 @@ public:
     last_radio_interrupt_millis = 0;
     _cad_enabled = false;
   }
+
+#ifdef WITH_STATISTICS
+  RxTiming rxTiming;
+#endif
 
   void begin() override;
   virtual void powerOff() { _radio->sleep(); }

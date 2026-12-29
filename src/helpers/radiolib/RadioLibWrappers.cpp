@@ -12,6 +12,9 @@
 #define SAMPLING_THRESHOLD  14
 
 static volatile uint8_t state = STATE_IDLE;
+#ifdef WITH_STATISTICS
+static volatile uint32_t int_micros = 0;   // LOCAL ADDITION for RxTiming
+#endif
 
 // this function is called when a complete packet
 // is transmitted by the module
@@ -20,6 +23,9 @@ static
   ICACHE_RAM_ATTR
 #endif
 void setFlag(void) {
+#ifdef WITH_STATISTICS
+  int_micros = micros();
+#endif
   // we sent a packet, set the flag
   state |= STATE_INT_READY;
 }
@@ -87,7 +93,25 @@ void RadioLibWrapper::resetAGC() {
   _floor_sample_sum = 0;
 }
 
+#ifdef WITH_STATISTICS
+void RadioLibWrapper::pollHeader() {
+  const uint32_t now = micros();
+  if (state == STATE_RX && rxTiming.due(now)) {
+    const bool header = headerSeen();
+    if (state == STATE_RX) rxTiming.poll(now, header);   // not if the packet has just ended
+  }
+}
+
+int RadioLibWrapper::timed(int len, uint8_t sf, float bw) {
+  if (len > 0) rxTiming.done(int_micros, sf, bw, len, (int)getLastRSSI());
+  return len;
+}
+#endif
+
 void RadioLibWrapper::loop() {
+#ifdef WITH_STATISTICS
+  pollHeader();
+#endif
   if (state == STATE_RX && _num_floor_samples < NUM_NOISE_FLOOR_SAMPLES) {
     if (!isReceivingPacket()) {
       int rssi = getCurrentRSSI();

@@ -147,6 +147,7 @@ static void onPacket(uint32_t now, const mesh::Packet* pkt, int len, int rssi, u
 void onRx(uint32_t now, const mesh::Packet* pkt, int len, int rssi, uint8_t sf, uint32_t air_ms, uint8_t gain, int32_t freq_hz) { onPacket(now, pkt, len, rssi, sf, air_ms, false, gain, freq_hz); }
 void onTx(uint32_t now, const mesh::Packet* pkt, int len, uint8_t sf, uint32_t air_ms) { onPacket(now, pkt, len, 0, sf, air_ms, true); }
 void onTxFail() { if (s_c) { Lock lock; s_c->onTxFail(); } }
+void setRadio(uint32_t forced, const RxTiming& t) { if (s_c) { Lock lock; s_c->forced = forced; s_c->timing = t; } }
 void onDecision(uint32_t now, Decision why, uint8_t sf) { if (s_c) { Lock lock; s_c->onDecision(now, why, sf); } }
 
 void onAdvert(uint32_t now, const mesh::Packet* pkt, const mesh::Identity& id,

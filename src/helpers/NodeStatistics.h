@@ -27,6 +27,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "MultiSF.h"
+#include "RxTiming.h"
 
 namespace NodeStatistics {
 
@@ -552,6 +553,9 @@ public:
   }
 
   void onTxFail() { d.tx_fail++; }
+  // Since boot, not saved:
+  uint32_t forced = 0;     // sent although the channel did not become free
+  RxTiming timing;         // coding rates of the received packets
 
   void onSettings(uint32_t now, const int16_t* v) {
     now = validTime(now);
@@ -685,12 +689,25 @@ private:
     for (int i = 5; i <= 13; i++) { const uint8_t sf = (uint8_t)(i % 13); const int k = laneOf(sf); if (k >= 0) f(k, sf); }
   }
 
+  void timingJson(Writer& w) const {       // [[sf, packets with 4/5, 4/6, 4/7, 4/8, unclear] ...]
+    w.put("[");
+    bool first = true;
+    for (int i = 0; i < 8; i++) {
+      const uint32_t* s = timing.seen[i];
+      if (!(s[0] + s[1] + s[2] + s[3])) continue;
+      w.put(first ? "[" : ",[", i + 5, ",", s[0], ",", s[1], ",", s[2], ",", s[3], ",", timing.unclear[i], "]");
+      first = false;
+    }
+    w.put("]");
+  }
+
   bool liveJson(Cursor& c, Writer& w) const {
     switch (c.section) {
       case 0:
         c.end = seq;         // what arrives while this reply is on its way belongs to the next one
         w.put("{\"now\":", c.now, ",\"seq\":", seq, ",\"since\":", d.since, ",\"tx\":", d.tx, ",\"tx_fail\":", d.tx_fail,
-              ",\"bytes_tx\":", d.bytes_tx, ",\"hour\":", d.busiest_hour, ",\"hour_rx\":", d.busiest_hour_rx, ",\"sfs\":[");
+              ",\"bytes_tx\":", d.bytes_tx, ",\"forced\":", forced, ",\"cr\":"); timingJson(w);
+        w.put(",\"hour\":", d.busiest_hour, ",\"hour_rx\":", d.busiest_hour_rx, ",\"sfs\":[");
         return nextSection(c);
       case 1:                // "sf":0 = unknown
         while (c.i < 9) {

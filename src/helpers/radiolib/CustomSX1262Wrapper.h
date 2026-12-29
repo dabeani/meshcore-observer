@@ -13,6 +13,7 @@ public:
   CustomSX1262Wrapper(CustomSX1262& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
+    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
     ((CustomSX1262 *)_radio)->setFrequency(freq);
     ((CustomSX1262 *)_radio)->setSpreadingFactor(sf);
     ((CustomSX1262 *)_radio)->setBandwidth(bw);
@@ -54,6 +55,20 @@ public:
     return ((CustomSX1262 *)_radio)->getRxBoostedGainMode();
   }
 
+  void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); ((CustomSX1262 *)_radio)->applyAgcLockupFix(); }
+
+#ifdef WITH_STATISTICS   // LOCAL ADDITION, see helpers/RxTiming.h
+  bool headerSeen() override { return ((CustomSX1262 *)_radio)->getIrqFlags() & RADIOLIB_SX126X_IRQ_HEADER_VALID; }
+  int recvRaw(uint8_t* bytes, int sz) override {
+    return timed(RadioLibWrapper::recvRaw(bytes, sz), getSpreadingFactor(), ((CustomSX1262 *)_radio)->bandwidthKhz);
+  }
+  uint32_t getRxAirtimeFor(int len_bytes) override {
+    const uint8_t sf = getSpreadingFactor(), cr = rxCR();
+    return cr ? MultiSF::airtimeMs(sf, ((CustomSX1262 *)_radio)->bandwidthKhz, cr, preambleLengthForSF(sf), len_bytes)
+              : getEstAirtimeFor(len_bytes);
+  }
+#endif
+
   bool tuning(Tuning& t) const override {
     auto r = (CustomSX1262 *)_radio;
     t = tuningOf(r->freqMHz, r->bandwidthKhz, r->spreadingFactor);
@@ -93,6 +108,4 @@ public:
     level();                     // the noise floor is measured from the same values
     return ok;
   }
-
-  void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); }
 };

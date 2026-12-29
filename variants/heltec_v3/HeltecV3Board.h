@@ -3,6 +3,9 @@
 #include <Arduino.h>
 #include <helpers/RefCountedDigitalPin.h>
 #include <helpers/ESP32Board.h>
+#ifdef WITH_STATISTICS
+#include <helpers/BattWindow.h>
+#endif
 
 // built-ins
 #ifndef PIN_VBAT_READ              // set in platformio.ini for boards like Heltec Wireless Paper (20)
@@ -50,6 +53,22 @@ public:
     }
   }
 
+#ifdef WITH_STATISTICS   // LOCAL ADDITION, see helpers/BattWindow.h. 0 = no battery
+  uint16_t getBattMilliVolts() override {
+    static uint32_t at = 0;
+    static uint16_t mv = 0;
+    if (at && millis() - at < 10000) return mv;       // takes about 12 ms
+    BattWindow w;
+    analogReadResolution(12);
+    digitalWrite(PIN_ADC_CTRL, adc_active_state);
+    delay(2);
+    while (!w.full()) { w.add(analogRead(PIN_VBAT_READ)); delayMicroseconds(50); }
+    digitalWrite(PIN_ADC_CTRL, !adc_active_state);
+    mv = (uint16_t)(ADC_MULTIPLIER * (3.3 / 4096.0) * w.result() * 1000);
+    at = millis() | 1;
+    return mv;
+  }
+#else
   uint16_t getBattMilliVolts() override {
     analogReadResolution(10);
     digitalWrite(PIN_ADC_CTRL, adc_active_state);
@@ -64,6 +83,7 @@ public:
 
     return (ADC_MULTIPLIER * (3.3 / 1024.0) * raw) * 1000;
   }
+#endif
 
   const char* getManufacturerName() const override {
     return "Heltec V3";

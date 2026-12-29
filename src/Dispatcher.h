@@ -158,6 +158,7 @@ class Dispatcher {
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
   unsigned long tx_budget_ms;
+  float tx_budget_carry;
   unsigned long last_budget_update;
   unsigned long duty_cycle_window_ms;
 
@@ -169,6 +170,7 @@ protected:
   Radio* _radio;
   MillisecondClock* _ms;
   uint16_t _err_flags;
+  uint32_t n_forced = 0;   // LOCAL ADDITION: sent although the channel had not become free for too long
 
   Dispatcher(Radio& radio, MillisecondClock& ms, PacketManager& mgr)
     : _radio(&radio), _ms(&ms), _mgr(&mgr)
@@ -182,6 +184,7 @@ protected:
     radio_nonrx_start = 0;
     prev_isrecv_mode = true;
     tx_budget_ms = 0;
+    tx_budget_carry = 0;
     last_budget_update = 0;
     duty_cycle_window_ms = 3600000;
     last_radio_active_ms = 0;
@@ -227,11 +230,13 @@ public:
   uint32_t getNumRecvFlood() const { return n_recv_flood; }
   uint32_t getNumRecvDirect() const { return n_recv_direct; }
   uint16_t getErrFlags() const { return _err_flags; }  // Get error flags
+  uint32_t getNumForced() const { return n_forced; }
   bool hasOutbound() const { return outbound != NULL; }
   bool isCurrentOutbound(const Packet* packet) const { return outbound == packet; }
   void resetStats() {
     n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = 0;
     _err_flags = 0;
+    n_forced = 0;
   }
 
   // helper methods

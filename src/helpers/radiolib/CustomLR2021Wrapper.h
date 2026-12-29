@@ -95,22 +95,27 @@ public:
   // SF of the last received packet: the main SF, or the side detector's. 0 = unknown.
   uint8_t getLastRxSF() const { return _rxSF; }
 
+#ifdef WITH_STATISTICS
+  bool headerSeen() override { return ((CustomLR2021 *)_radio)->getIrqStatus() & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID; }
+#endif
+
   int recvRaw(uint8_t* bytes, int sz) override {
     int len = RadioLibWrapper::recvRaw(bytes, sz);
     if (len > 0) _rxSF = readRxSF();   // at once: the chip keeps it for the latest packet only
+#ifdef WITH_STATISTICS
+    timed(len, _rxSF, ((CustomLR2021 *)_radio)->getBandwidthKhz());
+#endif
     return len;
   }
 
-  // Reads the packet status once. Byte 0 should have the coding rate the sender used. It is
-  // only counted (`get rx.cr`), not used for airtime: on 2026-12-28 it said 4/8 for a whole
-  // mesh and minutes later 4/5. Of the 10 bytes RadioLib uses 6. Bytes 6 to 8 are the
+  // Reads the packet status once. The coding rate in byte 0 is wrong
+  // (see helpers/RxTiming.h). Of the 10 bytes RadioLib uses 6. Bytes 6 to 8 are the
   // sender's frequency error in Hz (datasheet rev. 2.2), byte 9 the gain step the receiver
   // had chosen, 1 to 13 (undocumented, https://github.com/beala/lr2021-re docs/agc-gain.md).
   uint8_t readRxSF() {
     uint8_t b[10] = {0};
     _rxGain = 0; _rxFreqKnown = false;
     if (((CustomLR2021 *)_radio)->readPacketStatus(b, sizeof(b)) != RADIOLIB_ERR_NONE) return 0;
-    ((CustomLR2021 *)_radio)->rxCheck.codingRate(b[0] & 0x0F, ((b[5] >> 2) & 0x0F) != 1);
     if (b[9] >= 1 && b[9] <= 13) {     // otherwise not a chip that reports it
       _rxGain = b[9];
       _rxFreqHz = (int32_t)((uint32_t)b[6] << 24 | (uint32_t)b[7] << 16 | (uint32_t)b[8] << 8) >> 8;
@@ -126,7 +131,6 @@ public:
   }
   uint8_t getLastRxGain() const { return _rxGain; }                 // 1 (strong signals) to 13 (full gain), 0 = unknown
   bool getLastRxFreqError(int32_t& hz) const { hz = _rxFreqHz; return _rxFreqKnown; }
-  void formatRxCR(char* out, size_t size) const { ((CustomLR2021 *)_radio)->rxCheck.formatCR(out, size); }
   void formatRxStats(char* out, size_t size) const { ((CustomLR2021 *)_radio)->rxCheck.format(out, size, _rxGain, _rxFreqKnown, _rxFreqHz); }
 
   // Send the next packet on another SF, once. 0 = the main SF.
@@ -137,13 +141,14 @@ public:
   }
 
   uint32_t getRxAirtimeFor(int len_bytes) override {
-    return _rxSF ? getEstAirtimeOnSF(_rxSF, len_bytes) : getEstAirtimeFor(len_bytes);
+    return _rxSF ? getEstAirtimeOnSF(_rxSF, len_bytes, rxCR()) : getEstAirtimeFor(len_bytes);
   }
 
   // With the settings the radio runs on right now, also during `tempradio`.
-  uint32_t getEstAirtimeOnSF(uint8_t sf, int len_bytes) const {
+  // cr: 5 to 8 for 4/5 to 4/8, 0 = our own.
+  uint32_t getEstAirtimeOnSF(uint8_t sf, int len_bytes, uint8_t cr = 0) const {
     auto r = (CustomLR2021 *)_radio;
-    return MultiSF::airtimeMs(sf, r->getBandwidthKhz(), r->getCodingRateDenom(), preambleLengthForSF(sf), len_bytes);
+    return MultiSF::airtimeMs(sf, r->getBandwidthKhz(), cr ? cr : r->getCodingRateDenom(), preambleLengthForSF(sf), len_bytes);
   }
 
   bool startSendRaw(const uint8_t* bytes, int len) override {

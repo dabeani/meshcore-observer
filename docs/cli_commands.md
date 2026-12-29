@@ -782,11 +782,14 @@ Shown with the help of the measurements in https://github.com/beala/lr2021-re.
 
 ---
 
-#### View the coding rates of the received packets (repeater, Multi SF builds only)
+#### View the coding rates of the received packets (repeater with the Statistics tab)
 **Usage:**
 - `get rx.cr`
+- `get rx.cr.last`
 
-**Output, since boot:** how many packets were sent with which coding rate according to the chip, for example `main SF: 4/5 512, 4/6 0, 4/7 0, 4/8 31; extra SFs: 4/5 210, 4/6 0, 4/7 0, 4/8 640`. For diagnosis only: the chip has been seen to report 4/8 for nearly all packets and a few minutes later 4/5 for all. The airtime is therefore calculated with the node's own coding rate.
+**Output, since boot:** how many packets were sent with which coding rate, for example `SF7: 4/5 512, 4/6 0, 4/7 0, 4/8 31, unclear 2; SF8: 4/5 60, 4/6 0, 4/7 0, 4/8 640, unclear 1`. Every node chooses its own; a receiver copes with all of them. Packets with 4/8 stay on the air about 40 % longer than with 4/5. The rate is measured from how long each packet lasted, and the received airtime is counted accordingly. *Unclear* packets count with the most common rate on their SF.
+
+`get rx.cr.last` lists the latest eight packets, newest first, with the measured value, SF and signal: `4/5.0 SF7 -42, 4/8.0 SF8 -116, ...`. Values far from a whole number point to a fault in the measurement.
 
 ---
 

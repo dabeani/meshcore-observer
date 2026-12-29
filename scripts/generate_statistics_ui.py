@@ -31,6 +31,15 @@ def texts(script):
     return list(seen)
 
 
+def overwritten(script):
+    """Functions of the page whose name is also assigned as a variable of the whole page.
+    The variable wins and calling the function fails, but only when that view is opened."""
+    names = set(re.findall(r"^function (\w+)\(", script, re.M))
+    lines = re.findall(r"^var .*$", script, re.M)
+    assigned = set(re.findall(r"(?:^var |[,;] *)(\w+)(?==[^=]|,|;)", "\n".join(lines), re.M))
+    return sorted(names & assigned)
+
+
 def pairs(items):
     """json hook: a text that is translated twice must not silently win or lose."""
     keys = [k for k, _ in items]
@@ -79,6 +88,10 @@ def load():
             bad.append("%s: %s" % (path, e))
             continue
         bad += ["%s: %s" % (path, p) for p in problems(lang, tables[lang], keys)]
+    clash = overwritten(script)
+    if clash:
+        sys.stderr.write("Statistics UI: both a function and a variable: %s\n" % ", ".join(clash))
+        raise SystemExit(1)
     if bad:
         sys.stderr.write("Statistics UI, translations do not fit:\n  " + "\n  ".join(bad) + "\n")
         raise SystemExit(1)

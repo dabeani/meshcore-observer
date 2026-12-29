@@ -4,6 +4,7 @@
 #include "helpers/MultiSF.h"
 #include "helpers/CadGuard.h"
 #include "helpers/RxCheck.h"
+#include "helpers/RxTiming.h"
 #include "helpers/MultiSFMeshTables.h"
 #include "helpers/StaticPoolPacketManager.cpp"
 
@@ -253,13 +254,54 @@ TEST(RxCheck, TellsWhatIsMissingOrTooMuch) {
   r.format(t, 20, 13, true, -100000); EXPECT_LT(strlen(t), 20u);
 }
 
-TEST(RxCheck, CountsTheSendersCodingRate) {
-  RxCheck r;
-  EXPECT_EQ(0, r.codingRate(0, false)); EXPECT_EQ(5, r.codingRate(1, false)); EXPECT_EQ(8, r.codingRate(4, true));
-  EXPECT_EQ(5, r.codingRate(5, true)); EXPECT_EQ(6, r.codingRate(6, false)); EXPECT_EQ(8, r.codingRate(7, true)); EXPECT_EQ(0, r.codingRate(8, true));
-  char t[150]; r.formatCR(t, sizeof(t));
-  EXPECT_STREQ("main SF: 4/5 1, 4/6 1, 4/7 0, 4/8 0; extra SFs: 4/5 1, 4/6 0, 4/7 0, 4/8 2", t);
+// A packet of len bytes sent with cr: header seen at a poll, then the end.
+static uint8_t timedCR(RxTiming& t, uint32_t& now, uint8_t sf, uint8_t cr, int len, uint32_t poll_us, uint32_t late_us) {
+  t.poll(now, false);
+  const uint32_t header = now + poll_us - late_us;          // it ended late_us before the poll that saw it
+  now += poll_us; t.poll(now, true);
+  const uint32_t step = (MultiSF::airtimeMs(sf, 62.5f, 8, 16, len) - MultiSF::airtimeMs(sf, 62.5f, 5, 16, len)) * 1000 / 3;
+  now = header + step * cr;
+  const uint8_t r = t.done(now, sf, 62.5f, len, -90);
+  now += 100000;
+  return r;
+}
+
+TEST(RxTiming, FindsTheCodingRate) {
+  RxTiming t;
+  uint32_t now = 0xFFFF0000u;                                // the clock wraps on the way
+  for (uint8_t sf = 7; sf <= 12; sf++) for (uint8_t cr = 5; cr <= 8; cr++) for (int len : {20, 60, 180})
+    for (uint32_t late : {0u, 1000u, 2000u}) EXPECT_EQ(cr, timedCR(t, now, sf, cr, len, 2000, late)) << (int)sf << " " << len;
+  EXPECT_EQ(9u, t.seen[0 + 2][0]); EXPECT_EQ(0u, t.unclear[2]);
+}
+
+TEST(RxTiming, UnclearPacketsGetTheUsualRate) {
+  RxTiming t;
+  uint32_t now = 1000;
+  EXPECT_EQ(0, t.rate());
+  for (int i = 0; i < 19; i++) timedCR(t, now, 8, 8, 60, 2000, 0);
+  EXPECT_EQ(8, t.rate()); EXPECT_EQ(0, t.usual(8));
+  timedCR(t, now, 8, 5, 60, 2000, 0); EXPECT_EQ(5, t.rate()); EXPECT_EQ(8, t.usual(8));
+  timedCR(t, now, 8, 5, 60, 90000, 0); EXPECT_EQ(8, t.rate());
+  timedCR(t, now, 7, 5, 60, 90000, 0); EXPECT_EQ(0, t.rate());      // nothing known about SF7
+  t.done(now, 0, 62.5f, 60, -90); EXPECT_EQ(0, t.rate());
   EXPECT_EQ(529u, MultiSF::airtimeMs(8, 62.5f, 5, 32, 64)); EXPECT_EQ(738u, MultiSF::airtimeMs(8, 62.5f, 8, 32, 64));
+}
+
+TEST(RxTiming, DoesNotGuess) {
+  RxTiming t;
+  uint32_t now = 1000;
+  EXPECT_EQ(0, timedCR(t, now, 7, 5, 60, 40000, 100));      // looked too rarely
+  EXPECT_EQ(0, t.done(now, 7, 62.5f, 60, -90));             // header never seen
+  t.poll(now, false); t.poll(now + 2000, true); t.poll(now + 4000, false);   // broken off
+  EXPECT_EQ(0, t.done(now + 90000, 7, 62.5f, 60, -90));
+  t.poll(now, false); t.poll(now + 2000, true);
+  EXPECT_EQ(0, t.done(now + 400000, 7, 62.5f, 60, -90));    // far too long
+  EXPECT_EQ(0, t.done(now, 0, 62.5f, 60, -90)); EXPECT_EQ(0, t.done(now, 7, 0, 60, -90));
+  EXPECT_EQ(4u + 1u, t.unclear[2]);
+  char s[160];
+  t.format(s, sizeof(s)); EXPECT_STREQ("SF7: 4/5 0, 4/6 0, 4/7 0, 4/8 0, unclear 5", s);
+  t.formatLast(s, sizeof(s)); EXPECT_LT(strlen(s), sizeof(s)); t.formatLast(s, 20); EXPECT_LT(strlen(s), 20u);
+  RxTiming none; none.format(s, sizeof(s)); EXPECT_STREQ("nothing received yet", s);
 }
 
 int main(int argc, char** argv) {
