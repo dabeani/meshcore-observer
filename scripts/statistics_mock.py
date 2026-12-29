@@ -156,6 +156,8 @@ class Sim:
             "split": now - 86400 if SPLIT == "late" else self.t0,
             "by": [[7, 6380, 371, 5210, 2890, 1640], [8, 1990, 380, 1380, 410, 160], [9, 1152, 53, 420, 300, 40]],
             "fates": [[d[0], sf] + [int(x * k) for x in d[1:]] for d in fate[:1 if SPLIT == "late" else 5] for sf, k in ((7, .7), (8, .2), (9, .1))]}
+        if not os.environ.get("MOCK_OLD_FIRMWARE"):  # firmware from 2026-12-29 on
+            more = {**more, "forced": 1, "cr": [[7, 934, 0, 1, 35, 6], [8, 141, 0, 0, 1585, 6]]}
         return {**more, "now": now, "seq": self.seq, "since": self.t0, "gain_since": self.t0,
                 "gain": [[sf] + [int(k * v) for v in (4, 9, 20, 60, 90, 160, 300, 520, 900, 1700, 3900, 8800, 21000)] for sf, k in ((7, .7), (8, .2), (9, .1))], "tx": self.tx, "tx_fail": 2, "bytes_tx": self.tx * 70,
                 "hour": now // 3600 * 3600 - 72000, "hour_rx": 512, "sfs": list(self.sfs.values()), "self": SELF, "floods": 9120,
