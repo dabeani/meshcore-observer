@@ -2288,6 +2288,7 @@ function msfSync(){
       var bad=on.filter(function(n){return fits.indexOf(n)<0});
       sum.textContent=bad.length?"SF"+bad.join(", SF")+" does not fit main SF"+main
         :on.length?"receiving SF"+[main].concat(on).join(", SF"):"main SF only";
+      if(!bad.length&&main<=8&&on.some(function(n){return n>=9}))sum.textContent+=". Note: from SF9 on, nodes send a shorter packet start than on SF"+main+"; this radio listens for one length, so SF9 and higher may be received less well";
     }else{
       var heard=msfUnion([main],extra);
       f.querySelector(".pkg").innerHTML='<label class="pk"><input type="checkbox" data-msf="'+k+'" value="all"'

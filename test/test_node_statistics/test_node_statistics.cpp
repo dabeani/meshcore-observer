@@ -223,6 +223,8 @@ TEST_F(Fixture, WorstCaseFits) {
   }
   for (int i = 0; i < kSlots; i++) { SlotFail& x = c->d.slot_fail[(T / kSlotSecs - i) % kSlots]; memset(&x, 0xFF, sizeof(x)); x.id = T / kSlotSecs - i; }
   for (int i = 0; i < kHours; i++) { HourFail& x = c->d.hour_fail[(T / 3600 - i) % kHours]; memset(&x, 0xFF, sizeof(x)); x.id = T / 3600 - i; }
+  for (int i = 0; i < kSlots; i++) c->d.slot_unread[(T / kSlotSecs - i) % kSlots] = Unread{T / kSlotSecs - i, M};
+  for (int i = 0; i < kHours; i++) c->d.hour_unread[(T / 3600 - i) % kHours] = Unread{T / 3600 - i, M};
   for (int k = 0; k < kLanes; k++) c->d.split.floods[k] = c->d.split.crossed[k] = M;
   for (int i = 0; i < kEvents; i++) rx(T, {(uint8_t)i, 7}, std::vector<uint8_t>(48, 0xAB), -76, 15, true, 12, 3);
   for (auto& f : c->flows) if (f.id) { f.t = M; f.copies = f.len = 0xFFFF; f.n_rep = 4; f.key[0] = 1; for (auto& r : f.rep) { r.ms = M; r.sf = 12; r.hops = 64; } }
@@ -424,6 +426,24 @@ TEST(Password, IsRated) {
   for (const char* s : {"", "password", "hello"}) EXPECT_EQ(0, ratePassword(s)) << s;
   for (const char* s : {"123456", "abc1", "sunshine", "12345678901"}) EXPECT_EQ(1, ratePassword(s)) << s;
   for (const char* s : {"tree-42-lamp", "abcdefghijkl", "x7Kq9!mz"}) EXPECT_EQ(2, ratePassword(s)) << s;
+}
+
+TEST_F(Fixture, CountsPacketStartsThatCouldNotBeRead) {
+  EXPECT_EQ(0u, json(HISTORY)["unread"].size());
+  c->onRxUnread(1000, 5);                                              // no clock yet
+  c->onRxUnread(T, 3); c->onRxUnread(T + 10, 4);
+  Sample s = {-110, 4000, 150, 0};
+  c->onSample(T + 600, s);                                             // counted, but none
+  JsonDocument h = json(HISTORY, T + 600);
+  ASSERT_EQ(2u, h["unread"].size());
+  EXPECT_EQ(T / 300 * 300, h["unread"][0][0].as<uint32_t>()); EXPECT_EQ(7, h["unread"][0][1]); EXPECT_EQ(0, h["unread"][1][1]);
+  EXPECT_EQ(7, h["unread_hours"][0][1].as<int>() + (h["unread_hours"].size() > 1 ? h["unread_hours"][1][1].as<int>() : 0));
+  EXPECT_EQ(0u, json(HISTORY, T + 90000)["unread"].size());            // older than a day
+  Memory file; FileWriter w(*c, 1); uint8_t b[1024]; uint32_t number;
+  while (size_t n = w.read(*c, b, sizeof(b))) file.s.append((char*)b, n);
+  c->clear();
+  ASSERT_TRUE(readFile(file, &number, c.get()));                       // saved and loaded
+  EXPECT_EQ(7, json(HISTORY, T + 600)["unread"][0][1]);
 }
 
 TEST_F(Fixture, CountsFailedReceptionsByReason) {

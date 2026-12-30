@@ -267,6 +267,17 @@ static uint8_t timedCR(RxTiming& t, uint32_t& now, uint8_t sf, uint8_t cr, int l
   return r;
 }
 
+TEST(RxFail, CountsEachUnreadablePacketStartOnce) {
+  RxFail f;
+  EXPECT_EQ(0u, f.takeUnread());
+  f.pollUnread(false); f.pollUnread(true); f.pollUnread(true); f.pollUnread(true);   // the flag stays set
+  EXPECT_EQ(1u, f.unread());
+  f.pollUnread(false); f.pollUnread(true);
+  EXPECT_EQ(2u, f.takeUnread()); EXPECT_EQ(0u, f.takeUnread());
+  f.pollUnread(false); f.pollUnread(true);
+  EXPECT_EQ(1u, f.takeUnread()); EXPECT_EQ(3u, f.unread());
+}
+
 TEST(RxFail, HandsEachOutOnceAndNamesTheLatest) {
   RxFail f;
   RxFail::Entry e;

@@ -220,6 +220,8 @@ class Sim:
                 return [[sf, int(n * r.uniform(.08, .16)), int(n * r.uniform(.05, .3)), int(n * .2) if sf == 7 else 0, int(n * .08) if sf == 8 else 0] for sf, n in rows]
             out["fail"] = [[s[0], fail([x[:2] for x in s[8]])] for s in slots[-200:]]
             out["fail_hours"] = [[h[0], fail(h[1])] for h in hours[-60:]]
+            out["unread"] = [[s[0], int(sum(x[1] for x in s[8]) * r.uniform(.1, .3))] for s in slots[-120:]]   # counted later than "fail"
+            out["unread_hours"] = [[h[0], int(sum(x[1] for x in h[1]) * .2)] for h in hours[-30:]]
         return out
 
 
@@ -303,6 +305,9 @@ def reply(query):
         if "fail" in d:
             d["fail"] = [x for x in d["fail"] if x[0] + 300 > since]
             d["fail_hours"] = [x for x in d["fail_hours"] if x[0] + 3600 > since]
+        if "unread" in d:
+            d["unread"] = [x for x in d["unread"] if x[0] + 300 > since]
+            d["unread_hours"] = [x for x in d["unread_hours"] if x[0] + 3600 > since]
         if since:
             d["week"] = [x for x in d["week"] if x[0] == (d["now"] // 3600 + 72) % 168]
         return d

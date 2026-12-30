@@ -58,7 +58,10 @@ public:
   void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); ((CustomSX1262 *)_radio)->applyAgcLockupFix(); }
 
 #ifdef WITH_STATISTICS   // LOCAL ADDITION, see helpers/RxTiming.h
-  bool headerSeen() override { return ((CustomSX1262 *)_radio)->getIrqFlags() & RADIOLIB_SX126X_IRQ_HEADER_VALID; }
+  uint8_t rxFlags() override {
+    const uint32_t irq = ((CustomSX1262 *)_radio)->getIrqFlags();
+    return (irq & RADIOLIB_SX126X_IRQ_HEADER_VALID ? RX_HEADER : 0) | (irq & RADIOLIB_SX126X_IRQ_HEADER_ERR ? RX_HEADER_FAILED : 0);
+  }
   int recvRaw(uint8_t* bytes, int sz) override {
     return timed(RadioLibWrapper::recvRaw(bytes, sz), getSpreadingFactor(), ((CustomSX1262 *)_radio)->bandwidthKhz);
   }

@@ -2038,6 +2038,10 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     radio_driver.rxFail.formatLast(reply + 2, 155);
     return;
   }
+  if (strcmp(command, "get rx.unread") == 0) {
+    sprintf(reply, "> at least %lu packet starts could not be read", (unsigned long)radio_driver.rxFail.unread());
+    return;
+  }
 #endif
 
   // handle ACL related commands
@@ -2176,6 +2180,7 @@ void MyMesh::loop() {
 
 #ifdef WITH_STATISTICS
   for (RxFail::Entry e; radio_driver.rxFail.take(e);) StatisticsService::onRxFail(getRTCClock()->getCurrentTime(), e);
+  if (const uint32_t unread = radio_driver.rxFail.takeUnread()) StatisticsService::onRxUnread(getRTCClock()->getCurrentTime(), unread);
   if (StatisticsService::sampleDue()) {
     StatisticsService::onSample(getRTCClock()->getCurrentTime(), (int)_radio->getNoiseFloor(), board.getBattMilliVolts(), getTotalAirTime(), _prefs);
     StatisticsService::setRadio(getNumForced(), radio_driver.rxTiming);

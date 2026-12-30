@@ -851,8 +851,15 @@
  "None failed.": "Žiadny neúspešný.",
  "{0} of the receptions failed since {1}.": "Od {1} zlyhalo {0} príjmov.",
  "Rejected: the radio chip reported no damage, but the software could not be sure of it and dropped the packet.": "Zahodené: rádiový čip nehlásil poškodenie, ale softvér si tým nemohol byť istý a paket zahodil.",
- "Often another copy of the same packet arrives undamaged. Packets that are lost before their start is understood go unnoticed.": "Často príde iná kópia toho istého paketu nepoškodená. Pakety, ktoré sa stratia skôr, než je ich začiatok zrozumiteľný, zostanú nepovšimnuté.",
  "Too weak: the signal was below what this spreading factor needs.": "Príliš slabé: signál bol pod úrovňou, ktorú tento faktor rozprestretia potrebuje.",
  "Disturbed: strong enough, but damaged, for example because two nodes sent at the same time.": "Rušené: dosť silné, ale poškodené, napríklad preto, že dva uzly vysielali naraz.",
- "Broken off: the radio chip stopped after the start of the packet.": "Prerušené: rádiový čip po začiatku paketu prestal prijímať."
+ "Broken off: the radio chip stopped after the start of the packet.": "Prerušené: rádiový čip po začiatku paketu prestal prijímať.",
+ "Often another copy of the same packet arrives undamaged.": "Často príde iná kópia toho istého paketu nepoškodená.",
+ "Packets that are lost before their start is understood go unnoticed.": "Pakety, ktoré sa stratia skôr, než sa porozumie ich začiatku, zostanú nepovšimnuté.",
+ "Not in the chart: at least {0} packet start could not be read since {1}.|Not in the chart: at least {0} packet starts could not be read since {1}.": "Nie je v grafe: od {1} sa nepodarilo prečítať najmenej {0} začiatok paketu.|Nie je v grafe: od {1} sa nepodarilo prečítať najmenej {0} začiatky paketov.|Nie je v grafe: od {1} sa nepodarilo prečítať najmenej {0} začiatkov paketov.",
+ "The radio noticed that something began, but not what: a packet that was too weak or disturbed, one of another LoRa network, or noise. It does not know the spreading factor either, so this number is the same for every SF.": "Rádio si všimlo, že niečo začalo, ale nie čo: paket, ktorý bol príliš slabý alebo rušený, paket inej siete LoRa alebo šum. Nepozná ani faktor rozprestretia, preto je toto číslo rovnaké pre každý SF.",
+ "This radio has one length of packet start for all spreading factors": "Toto rádio má jednu dĺžku začiatku paketu pre všetky faktory rozprestretia",
+ "You receive {0} as well. MeshCore nodes send a shorter packet start from SF9 on (16 instead of 32 symbols), and this radio chip listens for one length only. Measurements by others on this chip show lost packets when the two differ.": "Prijímate aj {0}. Uzly MeshCore posielajú od SF9 kratší začiatok paketu (16 namiesto 32 symbolov) a tento rádiový čip počúva len jednu dĺžku. Merania iných na tomto čipe ukazujú stratené pakety, keď sa tieto dve líšia.",
+ "Compare the failed receptions per SF on the Radio page. This is a note, not a measured fault of your node.": "Porovnajte neúspešné príjmy podľa SF na stránke Rádio. Toto je poznámka, nie nameraná chyba vášho uzla.",
+ "See the failed receptions": "Pozrieť neúspešné príjmy"
 }

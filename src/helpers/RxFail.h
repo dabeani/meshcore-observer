@@ -5,7 +5,7 @@
 
 // LOCAL ADDITION (not in upstream): receptions that failed, for the Statistics tab and
 // `get rx.fail`. The radio reports a packet only once it could read its header; what was
-// too weak or disturbed before that is never noticed and not counted here.
+// too weak or disturbed before that is only counted, see pollUnread().
 //
 // The radio driver notes them, the main loop fetches them with take() after each reception.
 // Pure logic without radio access, host-tested in test/test_multi_sf.
@@ -34,6 +34,14 @@ public:
   }
   uint32_t count() const { return _n; }
 
+  // Packet starts (headers) the radio could not read. Nothing more is known about them, also
+  // not their SF. flag: the radio's "header error" as it is polled. It stays set until the
+  // driver clears it or the next packet ends, so several in a row count once: a lower bound.
+  // Some of them are noise taken for a packet, not packets.
+  void pollUnread(bool flag) { if (flag && !_flag) _unread++; _flag = flag; }
+  uint32_t unread() const { return _unread; }
+  uint32_t takeUnread() { const uint32_t n = _unread - _unread_taken; _unread_taken = _unread; return n; }
+
   // "1234: SF8 crc 4/8.0 61B -119 -8.5, ...": how many since boot, then the latest, newest first, as many as fit.
   void formatLast(char* out, size_t size) const {
     static const char* const NAMES[kKinds] = {"crc", "empty", "rejected"};
@@ -52,6 +60,7 @@ public:
 
 private:
   static const uint32_t kRing = 8;
-  uint32_t _n = 0, _taken = 0;
+  uint32_t _n = 0, _taken = 0, _unread = 0, _unread_taken = 0;
+  bool _flag = false;
   Entry _ring[kRing] = {};
 };

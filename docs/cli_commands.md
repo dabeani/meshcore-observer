@@ -802,7 +802,14 @@ Shown with the help of the measurements in https://github.com/beala/lr2021-re.
 - `empty`: the radio chip stopped after the header and kept no data (LR2021)
 - `rejected`: the chip reported no damage, but its "header valid" flag was missing or the packet has no checksum; the driver drops it
 
-Packets whose header could not be read are not reported by the radio and not counted. The Statistics tab shows the failures over time (Radio).
+Packets whose header could not be read are not in this list; see `get rx.unread`. The Statistics tab shows the failures over time (Radio).
+
+---
+
+#### View how many packet starts could not be read (repeater with the Statistics tab)
+**Usage:** `get rx.unread`
+
+**Output:** `> at least 1234 packet starts could not be read`, since boot. The radio found the start of a packet but could not read its header: the signal was too weak or disturbed, it came from another LoRa network, or it was noise. Nothing else is known about them, also not their spreading factor. The radio's flag stays set until the next packet ends, so several in a row count once: the real number is higher.
 
 ---
 

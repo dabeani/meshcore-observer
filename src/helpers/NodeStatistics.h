@@ -234,6 +234,9 @@ struct GainCount { uint32_t since, n[kLanes][kGains]; };
 enum Failure : uint8_t { WEAK, DISTURBED, BROKEN_OFF, REJECTED, kFailures };
 struct SlotFail { uint32_t id; uint8_t n[kLanes][kFailures]; };
 struct HourFail { uint32_t id; uint16_t n[kLanes][kFailures]; };
+// Packet starts the radio could not read (RxFail::pollUnread), per 5 minutes and per hour. Not per SF:
+// the radio does not know it. A record exists for every period in which they were counted.
+struct Unread { uint32_t id, n; };
 template <int N> struct SplitSize { static const int n = kSplit ? N : 1; };
 
 struct Data : Totals {       // what is saved
@@ -260,6 +263,8 @@ struct Data : Totals {       // what is saved
   GainCount gain;
   SlotFail slot_fail[kSlots];                        // same index as the slot or hour
   HourFail hour_fail[kHours];
+  Unread slot_unread[kSlots];
+  Unread hour_unread[kHours];
 };
 
 struct Event {
@@ -573,6 +578,12 @@ public:
     bump(failRecord(d.slot_fail, now / kSlotSecs).n[k][f]);
     bump(failRecord(d.hour_fail, now / 3600).n[k][f]);
   }
+  void onRxUnread(uint32_t now, uint32_t n) {
+    now = validTime(now);
+    if (!now) return;
+    failRecord(d.slot_unread, now / kSlotSecs).n += n;
+    failRecord(d.hour_unread, now / 3600).n += n;
+  }
   // Since boot, not saved:
   uint32_t forced = 0;     // sent although the channel did not become free
   RxTiming timing;         // coding rates of the received packets
@@ -675,6 +686,7 @@ public:
     s->tx_air_ms += v.tx_air_ms;
     hour(now);
     failRecord(d.slot_fail, now / kSlotSecs); failRecord(d.hour_fail, now / 3600);
+    failRecord(d.slot_unread, now / kSlotSecs); failRecord(d.hour_unread, now / 3600);
   }
 
   // ---- JSON for /api/statistics ----
@@ -1028,10 +1040,28 @@ private:
         return nextSection(c);
       case 5:                // the same per hour
         if (failJson(c, w, d.hour_fail, 3600)) return true;
+        w.put("],\"unread\":[");
+        return nextSection(c);
+      case 6:                // packet starts that could not be read, 5 minutes: [time,count]
+        if (unreadJson(c, w, d.slot_unread, kSlotSecs)) return true;
+        w.put("],\"unread_hours\":[");
+        return nextSection(c);
+      case 7:                // the same per hour
+        if (unreadJson(c, w, d.hour_unread, 3600)) return true;
         w.put("]}");
         return nextSection(c);
       default: return false;
     }
+  }
+  template <int N> bool unreadJson(Cursor& c, Writer& w, const Unread (&a)[N], uint32_t secs) const {
+    uint32_t id;
+    while (period(c, N, secs, &id)) {
+      const Unread& x = a[id % N];
+      if (x.id != id) continue;
+      w.put(comma(c), "[", id * secs, ",", x.n, "]");
+      return true;
+    }
+    return false;
   }
   template <typename T, int N> bool failJson(Cursor& c, Writer& w, const T (&a)[N], uint32_t secs) const {
     uint32_t id;
@@ -1106,7 +1136,7 @@ public:
   // ---- saved file, see FileWriter ----
   struct Section { void* at; uint16_t size, count; };
 
-  static const int kSections = 24;
+  static const int kSections = 26;
   // The lanes' meaning (10) last: a lane that comes into use while saving is then empty
   // in the records written before, never the other way round.
   static int sectionAt(int place) { return place < 10 ? place : place < kSections ? place + 1 : 10; }
@@ -1124,6 +1154,7 @@ public:
       case 20: return sec(d.node_freq); case 21: return sec(d.relay_freq);
       case 22: return Section{&d.gain, (uint16_t)sizeof(GainCount), 1};
       case 23: return sec(d.slot_fail); case 24: return sec(d.hour_fail);
+      case 25: return sec(d.slot_unread); case 26: return sec(d.hour_unread);
       default: return Section{NULL, 0, 0};
     }
   }
@@ -1135,7 +1166,8 @@ public:
       case 14: return splitOf(d.nodes[i]) != NULL; case 15: return splitOf(d.relays[i]) != NULL;
       case 16: return d.slot_sf[i].id; case 17: return d.hour_sf[i].id; case 18: return d.fate_sf[i].id;
       case 20: return freqOf(d.nodes[i]) != NULL; case 21: return freqOf(d.relays[i]) != NULL;
-      case 23: return d.slot_fail[i].id; case 24: return d.hour_fail[i].id; default: return true;
+      case 23: return d.slot_fail[i].id; case 24: return d.hour_fail[i].id;
+      case 25: return d.slot_unread[i].id; case 26: return d.hour_unread[i].id; default: return true;
     }
   }
 

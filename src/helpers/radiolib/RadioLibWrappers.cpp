@@ -97,8 +97,11 @@ void RadioLibWrapper::resetAGC() {
 void RadioLibWrapper::pollHeader() {
   const uint32_t now = micros();
   if (state == STATE_RX && rxTiming.due(now)) {
-    const bool header = headerSeen();
-    if (state == STATE_RX) rxTiming.poll(now, header);   // not if the packet has just ended
+    const uint8_t flags = rxFlags();
+    if (state == STATE_RX) {                             // not if the packet has just ended
+      rxTiming.poll(now, flags & RX_HEADER);
+      rxFail.pollUnread(flags & RX_HEADER_FAILED);
+    }
   }
 }
 

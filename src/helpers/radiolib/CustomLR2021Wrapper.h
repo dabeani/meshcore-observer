@@ -96,7 +96,10 @@ public:
   uint8_t getLastRxSF() const { return _rxSF; }
 
 #ifdef WITH_STATISTICS
-  bool headerSeen() override { return ((CustomLR2021 *)_radio)->getIrqStatus() & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID; }
+  uint8_t rxFlags() override {
+    const uint32_t irq = ((CustomLR2021 *)_radio)->getIrqStatus();
+    return (irq & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID ? RX_HEADER : 0) | (irq & RADIOLIB_LR2021_IRQ_LORA_HDR_CRC_ERROR ? RX_HEADER_FAILED : 0);
+  }
   void failed(int err, int len) override {
     auto r = (CustomLR2021 *)_radio;
     uint8_t b[6] = {0};

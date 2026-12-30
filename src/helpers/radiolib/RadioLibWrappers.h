@@ -35,7 +35,8 @@ protected:
   virtual bool lastRxHadCRC() { return true; }
   virtual void doResetAGC();
 #ifdef WITH_STATISTICS   // LOCAL ADDITION, see RxTiming.h
-  virtual bool headerSeen() { return false; }              // the header of a packet that is still arriving
+  static const uint8_t RX_HEADER = 1, RX_HEADER_FAILED = 2;
+  virtual uint8_t rxFlags() { return 0; }                  // RX_HEADER: of a packet that is still arriving; RX_HEADER_FAILED: see RxFail::pollUnread()
   void pollHeader();
   int timed(int len, uint8_t sf, float bw);                // call with the result of recvRaw()
   virtual void failed(int err, int len) {}                 // a reception failed; calls noteFail()
