@@ -1,6 +1,7 @@
 #include <helpers/BatteryRuns.h>
 #include <helpers/NoiseMedian.h>
 #include <helpers/WebConfigHold.h>
+#include <helpers/RxReject.h>
 #include <gtest/gtest.h>
 #include <vector>
 
@@ -347,6 +348,33 @@ TEST(WebConfigHold, AFinishedResultWaitsForItsOwnerButNotForever) {
   EXPECT_TRUE(held(true, false, 900 + WebConfigHold::kHoldMs - 1, 900));
   EXPECT_FALSE(held(true, false, 900 + WebConfigHold::kHoldMs, 900));   // the owner went away
   EXPECT_TRUE(held(true, false, 100, 0xFFFFFF00u));                     // across the clock's wrap
+}
+
+TEST(RxReject, CountsByReasonAndSFAndKeepsTheLatest) {
+  RxReject r;
+  char buf[160];
+  r.format(buf, sizeof(buf), 0);
+  EXPECT_STREQ("none", buf);
+  const uint8_t flood[] = {0x11, 0xC1, 1, 2, 3};                 // route 1: path length right after the header
+  const uint8_t transport[] = {0x10, 9, 9, 9, 9, 0x45, 1};       // route 0: after the transport codes
+  r.add(RxReject::PATH_MODE, 7, flood, sizeof(flood), -9.5f, 1000);
+  r.add(RxReject::PATH_CUT, 8, transport, sizeof(transport), 3.0f, 61000);
+  r.add(RxReject::PATH_CUT, 0, transport, sizeof(transport), 3.0f, 61000);   // SF not known
+  r.add(9, 7, flood, sizeof(flood), 0, 61000);                   // no such reason: ignored
+  EXPECT_EQ(3u, r.total());
+  EXPECT_EQ(1u, r.n[RxReject::PATH_MODE]);
+  EXPECT_EQ(2u, r.n[RxReject::PATH_CUT]);
+  EXPECT_EQ(1u, r.by_sf[7 - RxReject::kMinSF]);
+  EXPECT_EQ(1u, r.by_sf[8 - RxReject::kMinSF]);
+  EXPECT_EQ(1u, r.other_sf);
+  EXPECT_EQ(0x45, r.last.path_len);
+  r.format(buf, sizeof(buf), 61000 + 4 * 60000);
+  EXPECT_STREQ("3: path mode 1, path cut 2; SF7 1, SF8 1; latest 4 min ago: path cut SF0 len 7 snr 3 hdr 10 path 45", buf);
+  for (int i = 0; i < 5; i++) r.n[i] = 4000000000u;              // never writes past the buffer
+  char small[40]; small[39] = 'x';
+  r.format(small, 39, 0);
+  EXPECT_EQ('x', small[39]);
+  EXPECT_LT(strlen(small), 39u);
 }
 
 TEST(NoiseMedian, AFewLiftedValuesDoNotMoveIt) {

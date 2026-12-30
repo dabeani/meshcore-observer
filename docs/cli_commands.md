@@ -813,6 +813,13 @@ Packets whose header could not be read are not in this list; see `get rx.unread`
 
 ---
 
+#### View packets that arrived without an error but could not be used (repeater with the Statistics tab)
+**Usage:** `get rx.reject`
+
+**Output:** `> none`, or `> 123: version 100, path cut 23; SF7 120, SF8 3; latest 4 min ago: path cut SF7 len 12 snr -9 hdr 3F path C1`, since boot. These are the packets the radio counts as received but the mesh counts neither as flood nor as direct. Reasons: `no buffer` (all packet buffers in use), `version` (a newer packet format), `path mode` (a reserved path format), `path cut` (the path is longer than the packet or than allowed), `too long` (the content does not fit). The last four mean the bytes are not a MeshCore packet this firmware knows: another LoRa network on the same settings, a newer firmware, or a damaged packet whose checksum happened to match.
+
+---
+
 #### View how often the radio watchdog restarted listening (repeater with the Statistics tab)
 **Usage:** `get rx.watchdog`
 

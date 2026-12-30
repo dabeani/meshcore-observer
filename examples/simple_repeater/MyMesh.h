@@ -254,6 +254,7 @@ protected:
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
 
   void logRx(mesh::Packet* pkt, int len, float score) override;
+  void logRxRejected(uint8_t why, const uint8_t raw[], int len) override;
   void logTx(mesh::Packet* pkt, int len) override;
   void logTxFail(mesh::Packet* pkt, int len) override;
   uint32_t airtimeOf(const mesh::Packet* packet);

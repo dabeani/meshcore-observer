@@ -187,6 +187,7 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
   pkt->header = raw[i++];
   if (pkt->getPayloadVer() > PAYLOAD_VER_1) {
     MESH_DEBUG_PRINTLN("%s Dispatcher::checkRecv(): unsupported packet version", getLogDateTime());
+    _reject_why = 1;   // LOCAL ADDITION
     return false;
   }
 
@@ -201,12 +202,14 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
   uint8_t path_mode = pkt->path_len >> 6;  // upper 2 bits (legacy firmware: 00)
   if (path_mode == 3) {   // Reserved for future
     MESH_DEBUG_PRINTLN("%s Dispatcher::checkRecv(): unsupported path mode: 3", getLogDateTime());
+    _reject_why = 2;   // LOCAL ADDITION
     return false;
   }
 
   uint8_t path_byte_len = (pkt->path_len & 63) * pkt->getPathHashSize();
   if (path_byte_len > MAX_PATH_SIZE || i + path_byte_len > len) {
     MESH_DEBUG_PRINTLN("%s Dispatcher::checkRecv(): partial or corrupt packet received, len=%d", getLogDateTime(), len);
+    _reject_why = 3;   // LOCAL ADDITION
     return false;
   }
 
@@ -215,6 +218,7 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
   pkt->payload_len = len - i;  // payload is remainder
   if (pkt->payload_len > sizeof(pkt->payload)) {
     MESH_DEBUG_PRINTLN("%s Dispatcher::checkRecv(): packet payload too big, payload_len=%d", getLogDateTime(), (uint32_t)pkt->payload_len);
+    _reject_why = 4;   // LOCAL ADDITION
     return false;
   }
 
@@ -236,6 +240,7 @@ void Dispatcher::checkRecv() {
       pkt = _mgr->allocNew();
       if (pkt == NULL) {
         MESH_DEBUG_PRINTLN("%s Dispatcher::checkRecv(): WARNING: received data, no unused packets available!", getLogDateTime());
+        logRxRejected(0, raw, len);   // LOCAL ADDITION
       } else {
         if (tryParsePacket(pkt, raw, len)) {
           pkt->_snr = _radio->getLastSNR() * 4.0f;
@@ -243,6 +248,7 @@ void Dispatcher::checkRecv() {
           air_time = _radio->getRxAirtimeFor(len);
           rx_air_time += air_time;
         } else {
+          logRxRejected(_reject_why, raw, len);   // LOCAL ADDITION
           _mgr->free(pkt);  // put back into pool
           pkt = NULL;
         }

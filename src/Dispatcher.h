@@ -172,6 +172,7 @@ protected:
   uint16_t _err_flags;
   uint32_t n_forced = 0;   // LOCAL ADDITION: sent although the channel had not become free for too long
   uint32_t n_watchdog = 0, watchdog_silent_ms = 0;   // LOCAL ADDITION: radio watchdog restarts, silence before the latest
+  uint8_t _reject_why = 0;   // LOCAL ADDITION: why tryParsePacket() said no (see helpers/RxReject.h)
 
   Dispatcher(Radio& radio, MillisecondClock& ms, PacketManager& mgr)
     : _radio(&radio), _ms(&ms), _mgr(&mgr)
@@ -196,6 +197,7 @@ protected:
   virtual void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) { }   // custom hook
 
   virtual void logRx(Packet* packet, int len, float score) { }   // hooks for custom logging
+  virtual void logRxRejected(uint8_t why, const uint8_t raw[], int len) { }   // LOCAL ADDITION: received without error, but not usable
   virtual void logTx(Packet* packet, int len) { }
   virtual void logTxFail(Packet* packet, int len) { }
   uint8_t _reply_sf = 0;   // SF of the packet being processed: answers created meanwhile go out on it (see helpers/MultiSF.h)
