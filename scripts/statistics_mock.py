@@ -222,6 +222,8 @@ class Sim:
             out["fail_hours"] = [[h[0], fail(h[1])] for h in hours[-60:]]
             out["unread"] = [[s[0], int(sum(x[1] for x in s[8]) * r.uniform(.1, .3))] for s in slots[-120:]]   # counted later than "fail"
             out["unread_hours"] = [[h[0], int(sum(x[1] for x in h[1]) * .2)] for h in hours[-30:]]
+            t = slots[-1][0]
+            out["batt_runs"] = [[t - 200000, t - 167000, 4168, 2940, 2], [t - 90000, t - 80000, 4010, 3650, 1], [t - 7500, t, 4160, 3810, 0]]
         return out
 
 

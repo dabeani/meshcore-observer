@@ -58,7 +58,8 @@ def problems(lang, table, keys):
             continue
         forms = text.split("|")
         wanted = PLURALS[lang] if "|" in key else 1
-        if len(forms) != wanted:
+        # Hungarian needs one form, but may give two where the English "one" says something else ("today").
+        if len(forms) != wanted and not (lang == "hu" and "|" in key and len(forms) == 2):
             out.append("%d instead of %d plural forms: %s" % (len(forms), wanted, key))
         # The last form is used for most numbers, so it carries every value. The others
         # may leave out {0} ("one packet"), but nothing else.

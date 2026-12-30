@@ -23,6 +23,7 @@
 // Memory is the scarce thing on these chips, so nothing here makes a copy of the
 // collection: JsonReader and FileWriter produce their output record by record.
 
+#include "BatteryRuns.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
@@ -265,6 +266,7 @@ struct Data : Totals {       // what is saved
   HourFail hour_fail[kHours];
   Unread slot_unread[kSlots];
   Unread hour_unread[kHours];
+  BatteryRuns batt;                                  // runs on battery, see BatteryRuns.h
 };
 
 struct Event {
@@ -481,6 +483,7 @@ struct Cursor {
 };
 
 class Collector {
+  bool _batt_first = true;   // the next battery reading is the first since the start
 public:
   Data d;
   Event events[kEvents];
@@ -494,6 +497,7 @@ public:
   void clear() {
     memset((void*)this, 0, sizeof(*this));
     memset(d.lane_sf, kFreeLane, sizeof(d.lane_sf));
+    _batt_first = true;
   }
 
   static uint32_t validTime(uint32_t now) { return now >= kMinValidTime ? now : 0; }
@@ -687,7 +691,9 @@ public:
     hour(now);
     failRecord(d.slot_fail, now / kSlotSecs); failRecord(d.hour_fail, now / 3600);
     failRecord(d.slot_unread, now / kSlotSecs); failRecord(d.hour_unread, now / 3600);
+    d.batt.add(now, v.batt_mv, _batt_first); _batt_first = false;
   }
+  bool onBattery() const { return d.batt.open() != NULL; }
 
   // ---- JSON for /api/statistics ----
 
@@ -1048,6 +1054,14 @@ private:
         return nextSection(c);
       case 7:                // the same per hour
         if (unreadJson(c, w, d.hour_unread, 3600)) return true;
+        w.put("],\"batt_runs\":[");
+        return nextSection(c);
+      case 8:                // runs on battery: [start,end,mV at the start,lowest mV,how it ended: 0 still running, 1 charger, 2 went off]
+        if ((int)c.i < d.batt.count()) {
+          const BatteryRun& r = d.batt.run[c.i++];
+          w.put(comma(c), "[", r.start, ",", r.end, ",", r.mv_start, ",", r.mv_end, ",", (int)r.how, "]");
+          return true;
+        }
         w.put("]}");
         return nextSection(c);
       default: return false;
@@ -1136,7 +1150,7 @@ public:
   // ---- saved file, see FileWriter ----
   struct Section { void* at; uint16_t size, count; };
 
-  static const int kSections = 26;
+  static const int kSections = 27;
   // The lanes' meaning (10) last: a lane that comes into use while saving is then empty
   // in the records written before, never the other way round.
   static int sectionAt(int place) { return place < 10 ? place : place < kSections ? place + 1 : 10; }
@@ -1155,6 +1169,7 @@ public:
       case 22: return Section{&d.gain, (uint16_t)sizeof(GainCount), 1};
       case 23: return sec(d.slot_fail); case 24: return sec(d.hour_fail);
       case 25: return sec(d.slot_unread); case 26: return sec(d.hour_unread);
+      case 27: return Section{&d.batt, (uint16_t)sizeof(BatteryRuns), 1};
       default: return Section{NULL, 0, 0};
     }
   }

@@ -957,14 +957,29 @@ function drawPaths(){
     +'</table></div><div class="sub" style="margin:10px 0 0">'+T("Packets name their relays only by the first bytes of the key. “2 possible” means that several known nodes match; numbers and letters alone mean that the relay has not announced its name yet.")+'</div>');
 }
 
+// H.batt_runs: [start,end,mV at the start,lowest mV,how it ended: 0 still running, 1 charger, 2 went off], oldest first.
+// The end of a run that stopped with the node is the last value saved, up to 15 minutes early.
+function battRuns(){return(H&&H.batt_runs)||[]}
+function battOpen(){var a=battRuns(),r=a[a.length-1];return r&&r[4]===0?r:null}
+function battLeft(o){   // from the latest run that went on until the node went off and began at a similar voltage
+  var p=battRuns().filter(function(r){return r[4]===2&&Math.abs(r[2]-o[2])<=120}).pop();if(!p)return null;
+  return{was:p[1]-p[0],left:p[1]-p[0]-(o[1]-o[0])}}
+function battNote(){
+  if(!H||!H.batt_runs||!S||!S.batt_mv)return"";
+  var a=battRuns(),o=battOpen(),v=function(mv){return dec(mv/1e3,2)},x=o&&battLeft(o),how=[T("still running"),T("charger came back"),T("the node went off")];
+  return'<p class="sx-expl"><b>'+(o?T("On battery for {0}: from {1} V down to {2} V.",dur(o[1]-o[0]),v(o[2]),v(o[3])):T("Not running on battery."))+"</b> "
+    +(o?x?x.left>0?T("The last run from such a charge lasted at least {0} until the node went off. By that, about {1} is left.",dur(x.was),dur(x.left)):T("It has already run longer than the last time ({0}).",dur(x.was))
+        :T("How long it lasts is known after one run until the battery is empty: the voltage alone says little about it.")
+      :a.length?"":T("Each run on battery is noted here, so you can see how long a charge really lasts on this node."))+"</p>"
+    +(a.length?'<div class="sx-scroll"><table>'+thead([T("Unplugged"),T("Lasted"),T("Voltage"),T("Ended")])+a.slice().reverse().map(function(r){return"<tr><td>"+when(r[0])+"</td><td>"+(r[4]===2?T("at least {0}",dur(r[1]-r[0])):dur(r[1]-r[0]))+"</td><td>"+v(r[2])+" → "+v(r[3])+" V</td><td>"+how[r[4]]+"</td></tr>"}).join("")+"</table></div>":"")}
 function drawHealth(){
-  if(S&&S.uptime_s!=null)put("ht",tile(T("Uptime"),dur(S.uptime_s),"",T("since the last restart"))+(S.batt_mv?tile(T("Battery"),dec(S.batt_mv/1e3,2),"V"):tile(T("Battery"),"—","",T("none connected")))+tile(T("Free memory"),Math.round(S.heap_free/1024),"KB",T("lowest since the restart: {0} KB",Math.round(S.heap_min/1024)))
+  if(S&&S.uptime_s!=null)put("ht",tile(T("Uptime"),dur(S.uptime_s),"",T("since the last restart"))+(S.batt_mv?tile(T("Battery"),dec(S.batt_mv/1e3,2),"V",H&&H.batt_runs?battOpen()?T("on battery for {0}",dur(battOpen()[1]-battOpen()[0])):T("not running on battery"):""):tile(T("Battery"),"—","",T("none connected")))+tile(T("Free memory"),Math.round(S.heap_free/1024),"KB",T("lowest since the restart: {0} KB",Math.round(S.heap_min/1024)))
     +tile(T("WiFi signal"),S.wifi_rssi==null?"—":S.wifi_rssi,S.wifi_rssi==null?"":"dBm",S.wifi_rssi==null?esc(S.network_medium||""):S.wifi_rssi>-60?T("strong"):S.wifi_rssi>-75?T("good"):T("weak"))
     +tile(T("Send queue"),S.tx_queue,"",T("waiting for the radio"))+(L&&L.forced!=null?tile(T("Sent on a busy channel"),num(L.forced),"",T("no gap within 4 seconds, since the last restart")):"")+tile(T("MQTT queue"),S.mqtt_queue,"",T("waiting for the network")));
   var sl=H?H.slots:[],TM=sl.map(function(s){return s[0]});
   [["batt",6,T("Battery"),function(v){return dec(v/1e3,2)+" V"},40],["heap",7,T("Free memory"),function(v){return Math.round(v)+" KB"},8]].forEach(function(c){
     var v=sl.map(function(s){return s[c[1]]||null});
-    chart(c[0],sl.length>1?lines(c[0],[{name:c[2],color:"#338ced",vals:v}],TM,{fmt:c[3],pad:c[4]}):empty(T("Not enough data yet. A value is stored every 5 minutes.")),[T("Time"),c[2]],TM.map(function(t,i){return[when(t),v[i]==null?null:c[3](v[i])]}).reverse())});
+    chart(c[0],(sl.length>1?lines(c[0],[{name:c[2],color:"#338ced",vals:v}],TM,{fmt:c[3],pad:c[4]}):empty(T("Not enough data yet. A value is stored every 5 minutes.")))+(c[0]==="batt"?battNote():""),[T("Time"),c[2]],TM.map(function(t,i){return[when(t),v[i]==null?null:c[3](v[i])]}).reverse())});
   if(!S)return;
   var a=S.slots||[],sn={ok:T("connected"),wait:T("waiting"),fail:T("failed"),disc:T("not connected")};
   put("mqtt",a.length?'<div class="sx-scroll"><table>'+thead([T("Server"),T("State"),T("Delivered"),T("Failed"),T("Success")])+a.map(function(x){return"<tr><td>"+x.n+" · "+esc(x.name)+'</td><td><span class="pill '+esc(x.state)+'">'+esc(sn[x.state]||x.state)+"</span></td><td>"+num(x.ok)+"</td><td>"+num(x.err)+"</td><td>"+pct(x.ok,x.ok+x.err)+"</td></tr>"}).join("")+"</table></div>":empty(T("No MQTT server is set up.")));
@@ -1265,7 +1280,7 @@ function cli(cmd){
   function wait(){return api("/api/cli/result?reqid="+id+"&from=0",{timeout:5000}).then(function(r){var x=r.reqid===id&&(r.results||[])[0];if(x){if(x.ok===false||/^\s*err/i.test(x.reply||""))throw new Error(x.reply||T("the node refused it"));return x}if(n++>15)throw new Error(T("no answer from the node"));return new Promise(function(f){setTimeout(f,400)}).then(wait)})}
   // 409 with another request's id: someone else's command is running or its result is not fetched yet.
   // Nothing of ours was carried out, so try again.
-  function send(k){return post("/api/cli",{reqid:id,cmds:[cmd]}).catch(function(e){if(e&&e.status===409&&e.reqid!==id&&k<12)return new Promise(function(f){setTimeout(f,350)}).then(function(){return send(k+1)});throw e})}
+  function send(k){return post("/api/cli",{reqid:id,cmds:[cmd]}).catch(function(e){if(e&&e.status===409&&e.reqid!==id&&k<25)return new Promise(function(f){setTimeout(f,100+Math.random()*400)}).then(function(){return send(k+1)});throw e})}
   return send(0).then(wait);
 }
 function change(cmd,undo,at){

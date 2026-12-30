@@ -258,7 +258,7 @@ void loop() {
     if ((uint32_t)(ms - s_last_piece) < SAVE_PIECE_GAP_MS) return;
     savePiece();
     s_last_piece = millis();
-  } else if ((uint32_t)(ms - s_last_save) >= SAVE_INTERVAL_MS) {
+  } else if ((uint32_t)(ms - s_last_save) >= (s_c->onBattery() ? SAVE_INTERVAL_MS / 4 : SAVE_INTERVAL_MS)) {   // on battery the end comes unannounced
     beginSave();
   }
 }

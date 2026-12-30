@@ -428,6 +428,30 @@ TEST(Password, IsRated) {
   for (const char* s : {"tree-42-lamp", "abcdefghijkl", "x7Kq9!mz"}) EXPECT_EQ(2, ratePassword(s)) << s;
 }
 
+TEST_F(Fixture, KeepsRunsOnBatteryAcrossARestart) {
+  EXPECT_EQ(0u, json(HISTORY)["batt_runs"].size());
+  uint32_t t = T;
+  auto feed = [&](int minutes, int from, int to) { for (int i = 0; i < minutes; i++, t += 60) { Sample s = {-110, (uint16_t)(from + (to - from) * i / minutes), 150, 0}; c->onSample(t, s); } };
+  feed(10, 4168, 4168);
+  EXPECT_FALSE(c->onBattery());
+  feed(120, 4100, 3600);
+  EXPECT_TRUE(c->onBattery());
+  JsonDocument h = json(HISTORY, t);
+  ASSERT_EQ(1u, h["batt_runs"].size());
+  EXPECT_EQ(T + 9 * 60, h["batt_runs"][0][0].as<uint32_t>()); EXPECT_EQ(4168, h["batt_runs"][0][2]); EXPECT_EQ(0, h["batt_runs"][0][4]);
+  const uint32_t last = h["batt_runs"][0][1];
+  Memory file; FileWriter w(*c, 1); uint8_t b[1024]; uint32_t number;
+  while (size_t n = w.read(*c, b, sizeof(b))) file.s.append((char*)b, n);
+  c->clear();
+  ASSERT_TRUE(readFile(file, &number, c.get()));
+  t += 5 * 3600;                                                       // the battery was empty; back on the charger
+  feed(5, 3700, 3800);
+  h = json(HISTORY, t);
+  ASSERT_EQ(1u, h["batt_runs"].size());
+  EXPECT_EQ(last, h["batt_runs"][0][1].as<uint32_t>()); EXPECT_EQ(2, h["batt_runs"][0][4]);
+  EXPECT_FALSE(c->onBattery());
+}
+
 TEST_F(Fixture, CountsPacketStartsThatCouldNotBeRead) {
   EXPECT_EQ(0u, json(HISTORY)["unread"].size());
   c->onRxUnread(1000, 5);                                              // no clock yet

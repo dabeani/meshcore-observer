@@ -1,3 +1,4 @@
+#include <helpers/BatteryRuns.h>
 #include <helpers/NoiseMedian.h>
 #include <helpers/WebConfigHold.h>
 #include <gtest/gtest.h>
@@ -267,6 +268,75 @@ static uint8_t timedCR(RxTiming& t, uint32_t& now, uint8_t sf, uint8_t cr, int l
   const uint8_t r = t.done(now, sf, 62.5f, len, -90);
   now += 100000;
   return r;
+}
+
+namespace {
+struct Batt {
+  BatteryRuns b; uint32_t t = 1800000000u;
+  Batt() { b.clear(); }
+  void feed(int minutes, int from_mv, int to_mv, bool first = false) {    // one reading a minute, falling or rising evenly
+    for (int i = 0; i < minutes; i++, t += 60) b.add(t, (uint16_t)(from_mv + (to_mv - from_mv) * i / (minutes > 1 ? minutes - 1 : 1)), first && !i);
+  }
+};
+}
+
+TEST(BatteryRuns, FindsARunFromFullUntilTheChargerIsBack) {
+  Batt x;
+  x.feed(60, 4168, 4168, true);                   // on the charger
+  EXPECT_EQ(0, x.b.count());
+  const uint32_t unplugged = x.t - 60;            // the last reading at the highest value
+  x.feed(300, 4150, 3300);                        // 5 hours on battery
+  ASSERT_EQ(1, x.b.count());
+  ASSERT_NE(nullptr, x.b.open());
+  EXPECT_EQ(unplugged, x.b.run[0].start);
+  EXPECT_EQ(4168, x.b.run[0].mv_start);
+  EXPECT_EQ(3300, x.b.run[0].mv_end);
+  x.feed(1, 3340, 3340);                          // a little higher is not the charger yet
+  EXPECT_NE(nullptr, x.b.open());
+  const uint32_t last = x.t - 60;
+  x.feed(30, 3600, 4000);                         // charging
+  EXPECT_EQ(nullptr, x.b.open());
+  EXPECT_EQ(BatteryRuns::CHARGER, x.b.run[0].how);
+  EXPECT_EQ(last, x.b.run[0].end);
+  x.feed(120, 4000, 4168);                        // rising: no new run
+  x.feed(60, 4168, 4130);                         // settles a little on the charger: none either
+  EXPECT_EQ(1, x.b.count());
+}
+
+TEST(BatteryRuns, AnEmptyBatteryEndsTheRunAShortRestartDoesNot) {
+  Batt x;
+  x.feed(10, 4168, 4168, true);
+  x.feed(200, 4100, 3500);
+  ASSERT_NE(nullptr, x.b.open());
+  x.t += 300;                                     // restart after an upload, 5 minutes
+  x.feed(100, 3500, 3000, true);
+  ASSERT_EQ(1, x.b.count());
+  ASSERT_NE(nullptr, x.b.open());                 // the same run goes on
+  const uint32_t died = x.t - 60;
+  x.t += 7200;                                    // empty; back two hours later on the charger
+  x.feed(30, 3500, 3900, true);
+  ASSERT_EQ(1, x.b.count());
+  EXPECT_EQ(BatteryRuns::WENT_OFF, x.b.run[0].how);
+  EXPECT_EQ(died, x.b.run[0].end);
+  EXPECT_EQ(3000, x.b.run[0].mv_end);
+  x.feed(60, 3900, 3700);                         // unplugged again before it was full
+  ASSERT_EQ(2, x.b.count());
+  EXPECT_EQ(3900, x.b.run[1].mv_start);
+}
+
+TEST(BatteryRuns, LeavesOutWhatIsNoRun) {
+  Batt x;
+  x.feed(30, 0, 0, true);                         // no battery
+  x.feed(30, 4168, 4168);
+  x.feed(1, 4000, 4000);                          // one low reading
+  x.feed(30, 4168, 4168);
+  x.feed(5, 4000, 3990);                          // a few minutes only
+  x.feed(30, 4168, 4168);
+  x.b.add(0, 3000);                               // no clock
+  EXPECT_EQ(0, x.b.count());
+  for (int i = 0; i < 8; i++) { x.feed(60, 4100, 3600); x.feed(60, 3700, 4168); }   // more runs than there is room for
+  EXPECT_EQ((int)BatteryRuns::kRuns, x.b.count());
+  EXPECT_EQ(nullptr, x.b.open());
 }
 
 TEST(WebConfigHold, AFinishedResultWaitsForItsOwnerButNotForever) {
