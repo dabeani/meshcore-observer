@@ -353,7 +353,10 @@ TEST(WebConfigHold, AFinishedResultWaitsForItsOwnerButNotForever) {
 TEST(RxReject, CountsByReasonAndSFAndKeepsTheLatest) {
   RxReject r;
   char buf[160];
+  char small[40]; small[39] = 'x';
   r.format(buf, sizeof(buf), 0);
+  EXPECT_STREQ("none", buf);
+  r.formatKept(buf, sizeof(buf));
   EXPECT_STREQ("none", buf);
   const uint8_t flood[] = {0x11, 0xC1, 1, 2, 3};                 // route 1: path length right after the header
   const uint8_t transport[] = {0x10, 9, 9, 9, 9, 0x45, 1};       // route 0: after the transport codes
@@ -370,8 +373,15 @@ TEST(RxReject, CountsByReasonAndSFAndKeepsTheLatest) {
   EXPECT_EQ(0x45, r.last.path_len);
   r.format(buf, sizeof(buf), 61000 + 4 * 60000);
   EXPECT_STREQ("3: path mode 1, path cut 2; SF7 1, SF8 1; latest 4 min ago: path cut SF0 len 7 snr 3 hdr 10 path 45", buf);
+  r.formatKept(buf, sizeof(buf));                               // newest first, the unknown reason was not kept
+  EXPECT_STREQ("SF0 7B snr 3 +0ms 10090909094501; SF8 7B snr 3 +0ms 10090909094501; SF7 5B snr -9 +0ms 11C1010203", buf);
+  const uint8_t big[40] = {0xAB, 0xCD};
+  r.add(RxReject::VERSION, 12, big, 40, -20, 0, 0xFFFFFFFFu);   // long gap is capped, only the first 12 bytes kept
+  r.formatKept(buf, sizeof(buf));
+  EXPECT_EQ(0, strncmp("SF12 40B snr -20 +999999ms ABCD00000000000000000000; SF0", buf, 56));
+  r.formatKept(small, 20);                                       // stays inside a small buffer too
+  EXPECT_LT(strlen(small), 20u);
   for (int i = 0; i < 5; i++) r.n[i] = 4000000000u;              // never writes past the buffer
-  char small[40]; small[39] = 'x';
   r.format(small, 39, 0);
   EXPECT_EQ('x', small[39]);
   EXPECT_LT(strlen(small), 39u);

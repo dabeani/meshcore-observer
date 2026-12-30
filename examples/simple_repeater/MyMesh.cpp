@@ -182,6 +182,7 @@ uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secr
 #ifdef WITH_STATISTICS
 static uint32_t s_watchdog_seen = 0, s_watchdog_at = 0;   // for "get rx.watchdog"
 static RxReject s_rx_reject;                               // for "get rx.reject"
+static uint32_t s_rx_at = 0, s_rx_before = 0;              // this reception and the one before, for its gap
 #endif
 
 static int cmp_neighbours_newest_to_oldest(const void* a, const void* b) {
@@ -698,6 +699,10 @@ const char *MyMesh::getLogDateTime() {
 }
 
 void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
+#ifdef WITH_STATISTICS
+  s_rx_before = s_rx_at; s_rx_at = millis();
+  if (!s_rx_at) s_rx_at = 1;
+#endif
 #if MESH_PACKET_LOGGING
   if (Serial.availableForWrite() > 0) {
     Serial.print(getLogDateTime());
@@ -724,7 +729,7 @@ void MyMesh::logRxRejected(uint8_t why, const uint8_t raw[], int len) {
 #ifdef WITH_MULTI_SF
   sf = radio_driver.getLastRxSF();
 #endif
-  s_rx_reject.add(why, sf, raw, len, radio_driver.getLastSNR(), millis());
+  s_rx_reject.add(why, sf, raw, len, radio_driver.getLastSNR(), millis(), s_rx_before ? s_rx_at - s_rx_before : 0xFFFFFFFFUL);
 #endif
 }
 
@@ -2068,6 +2073,11 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   if (strcmp(command, "get rx.reject") == 0) {  // received without an error, but not a usable packet
     strcpy(reply, "> ");
     s_rx_reject.format(reply + 2, 158, millis());
+    return;
+  }
+  if (strcmp(command, "get rx.reject.last") == 0) {  // the latest of them with their first bytes
+    strcpy(reply, "> ");
+    s_rx_reject.formatKept(reply + 2, 158);
     return;
   }
   if (strcmp(command, "get rx.unread") == 0) {

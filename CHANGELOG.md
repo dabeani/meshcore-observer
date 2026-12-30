@@ -10,7 +10,7 @@ upstream MeshCore `dev` branch, which generally pulls in a new MeshCore software
 
 ### December 2026
 
-- **New** — `get rx.reject`: packets the radio received without an error but the mesh could not use, by reason and spreading factor, with the latest one. Counting only  <sub>2026-12-30</sub>
+- **New** — `get rx.reject`: packets the radio received without an error but the mesh could not use, by reason and spreading factor, with the latest one; `get rx.reject.last` shows the first bytes of the latest three. Counting only  <sub>2026-12-30</sub>
 - **New** — Statistics tab, Device: runs on battery. The node notes when it left the charger, how far the voltage fell and whether the charger came back or the node went off, and keeps this across restarts. While on battery the page says for how long, and how much is left by the last run from such a charge. On battery the statistics are saved every 15 minutes  <sub>2026-12-30</sub>
 - **Improvement** — German, Slovak and Hungarian texts of the Statistics tab reviewed entry by entry: one form of address and one word for the same thing in each language, wrong or unclear sentences corrected. A command that meets "busy" is tried again after a random pause  <sub>2026-12-30</sub>
 - **Fix** — Web page with several clients: a command's result is kept for the client that sent it until it was fetched (3 seconds at most). Before, a second client sending at that moment took the slot over and the first got "404 unknown request"; with two clients at once, 42 of 60 commands failed that way. The other client now gets "busy" and the Statistics tab tries again by itself  <sub>2026-12-30</sub>

@@ -820,6 +820,13 @@ Packets whose header could not be read are not in this list; see `get rx.unread`
 
 ---
 
+#### View the latest of these packets with their first bytes (repeater with the Statistics tab)
+**Usage:** `get rx.reject.last`
+
+**Output:** `> none`, or up to three, newest first: `> SF8 24B snr -11 +35ms DB74A1...; SF7 ...`. Per packet: spreading factor, length, SNR, the time since the reception before it, and its first 12 bytes in hex.
+
+---
+
 #### View how often the radio watchdog restarted listening (repeater with the Statistics tab)
 **Usage:** `get rx.watchdog`
 
