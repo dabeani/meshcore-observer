@@ -1,3 +1,4 @@
+#include <helpers/NoiseMedian.h>
 #include <gtest/gtest.h>
 #include <vector>
 
@@ -265,6 +266,25 @@ static uint8_t timedCR(RxTiming& t, uint32_t& now, uint8_t sf, uint8_t cr, int l
   const uint8_t r = t.done(now, sf, 62.5f, len, -90);
   now += 100000;
   return r;
+}
+
+TEST(NoiseMedian, AFewLiftedValuesDoNotMoveIt) {
+  NoiseMedian m;
+  EXPECT_EQ(0, m.median());                       // nothing collected
+  m.add(0);                                       // the radio has no value yet
+  EXPECT_EQ(0, m.count());
+  const int v[] = {-112, -111, -112, -95, -112, -113, -90, -112, -111, -112};
+  for (int x : v) m.add(x);
+  EXPECT_EQ(10, m.count());
+  EXPECT_EQ(-112, m.median());
+  EXPECT_EQ(-112, m.take());
+  EXPECT_EQ(0, m.count());
+  m.add(-200); m.add(-200); m.add(-20);           // outside the range: clamped, not lost
+  EXPECT_EQ(-130, m.median());
+  m.clear();
+  for (int i = 0; i < 400; i++) m.add(-100);      // a full bin stops counting
+  m.add(-80);
+  EXPECT_EQ(-100, m.median());
 }
 
 TEST(RxFail, CountsEachUnreadablePacketStartOnce) {

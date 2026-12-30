@@ -420,7 +420,11 @@ function trend(r){   // average SNR of the latest day (at most yesterday) agains
 function back(x){return Math.min(x[5],x[6])}      // older firmware counted some that were not ours
 function reps(){var o=[0,0,0,0,0,0];(L.rep||[]).filter(function(x){return hit(x[0])}).forEach(function(x){o[3]+=x[4]*x[1];[1,2,3].forEach(function(i){o[i-1]+=x[i]});o[4]+=x[5];o[5]+=back(x)});
   return{total:o[0],first:o[1],picked:o[2],wait:o[0]?o[3]/o[0]:0,own:o[4],heard:o[5]}}
-function busyAir(){var h=lastHour();if(!h.length)return null;return(sum(h.map(function(s){return(txAir(s)||0)+rowSum(s[8],2)})))/10/Math.max(300,Math.min(3600,nowS()-h[0][0]))}
+// A failed reception filled the channel as well. Its length is not known, so it counts with the
+// average airtime of the readable packets on its SF: in these slots, else since the restart.
+function meanAir(f,rows){var n=0,a=0;rows.forEach(function(s){(s[8]||[]).forEach(function(x){if(x[0]===f){n+=x[1];a+=x[2]}})});if(n>=5)return a/n;var p=L&&per(f);return p&&p.rx?p.air/p.rx:n?a/n:0}
+function failAir(rows,t){var m={};return sum(((H&&H.fail)||[]).filter(function(x){return t==null?rows.length&&x[0]>=rows[0][0]:x[0]===t}).map(function(x){return sum((x[1]||[]).filter(function(y){return hit(y[0])}).map(function(y){if(m[y[0]]==null)m[y[0]]=meanAir(y[0],rows);return sum(y.slice(1))*m[y[0]]}))}))}
+function busyAir(){var h=lastHour();if(!h.length)return null;return Math.min(100,(sum(h.map(function(s){return(txAir(s)||0)+rowSum(s[8],2)}))+failAir(h))/10/Math.max(300,Math.min(3600,nowS()-h[0][0])))}
 function advRate(n){var f=n.f1||n.f;return n.c>=3&&n.l-f>=21600?(n.c-1)/((n.l-f)/86400):null}
 function badClocks(){return nodes().filter(function(n){return n.ck!=null&&Math.abs(n.ck)>300&&nowS()-n.l<172800})}
 function ownClock(){var a=N.nodes.filter(function(n){return n.ck!=null&&nowS()-n.l<172800}).map(function(n){return n.ck}).sort(function(x,y){return x-y});return a.length>=5&&Math.abs(a[a.length>>1])>300}
@@ -689,7 +693,7 @@ function drawAirtime(){
   if(!L||!N)return;
   var b=busyAir(),d=duty(lastHour()),ta=totArr("tair",16),all=sum(ta),ser=sfSeries(function(f){var x=per(f);return x?x.tair:ta.map(function(){return 0})});
   var ty=ta.map(function(v,i){return[typ(i),v,pct(v,all),typ(i)+": "+T("{0} of {1}",fmtDur(v),fmtDur(all)),ser.map(function(x){return[x.vals[i],x.color]})]}).filter(function(x){return x[1]}).sort(function(a,b){return b[1]-a[1]});
-  put("at",tile(T("Channel busy"),b==null?"—":dec(b,0),b==null?"":"%",onSf(K("last hour, sent and readable packets, all SFs"),K("last hour, sent and readable packets on {0}")))+tile(T("Your node sending"),d==null?"—":dec(d,1),d==null?"":"%",d==null&&F?T("not counted per SF yet"):T("of the time, last hour"))+tile(T("Biggest user"),ty.length?ty[0][0]:"—","",ty.length?T("{0} of the received airtime",ty[0][2]):"")+tile(T("Adverts"),all?dec(ta[4]/all*100,ta[4]/all<.1?1:0):"—",all?"%":"",T("of the received airtime")));
+  put("at",tile(T("Channel busy"),b==null?"—":dec(b,0),b==null?"":"%",onSf(K("last hour: sent, received and failed packets, all SFs"),K("last hour: sent, received and failed packets on {0}")))+tile(T("Your node sending"),d==null?"—":dec(d,1),d==null?"":"%",d==null&&F?T("not counted per SF yet"):T("of the time, last hour"))+tile(T("Biggest user"),ty.length?ty[0][0]:"—","",ty.length?T("{0} of the received airtime",ty[0][2]):"")+tile(T("Adverts"),all?dec(ta[4]/all*100,ta[4]/all<.1?1:0):"—",all?"%":"",T("of the received airtime")));
   sub("atype",T("By packet type, as received here")+". "+(crShares()||T("Calculated with this node's own radio settings. Packets sent with another coding rate take longer or shorter.")+(st.cfg&&st.cfg.radio.cr?" "+T("Coding rate here: {0}.","4/"+st.cfg.radio.cr):"")));
   chart("atype",ty.length?ranked(ty)+(ser.length>1?legend(ser.map(function(x){return[x.name,x.color]})):""):empty(T("No packets yet.")),[T("Type"),T("Airtime"),T("Share")],ty.map(function(x){return[x[0],fmtDur(x[1]),x[2]]}));
   var rel=relays().filter(function(r){return r[5]}).sort(function(a,b){return b[5]-a[5]}),top=rel.slice(0,10).map(function(r){return[who(r[0]).label,r[5],pct(r[5],all),who(r[0]).label+"\n"+T("{0} on the air",fmtDur(r[5]))+"\n"+pks(r[1]),Object.keys(r[7]).map(function(k){return[r[7][k],SFC[k]]})]});
@@ -830,7 +834,7 @@ function drawRadio(){
   function col(i,f){return sl.map(function(s){return s[i]==null?null:f?f(s[i]):s[i]})}
   function ln(id,series,opt){chart(id,sl.length>1?lines(id,series,TM,opt):empty(T("Not enough data yet. A value is stored every 5 minutes.")),[T("Time")].concat(series.map(function(s){return s.name})),TM.map(function(t,i){return[when(t)].concat(series.map(function(s){return s.vals[i]==null?null:opt.fmt(s.vals[i])}))}).reverse())}
   var air=function(ms){return ms/3000},all=sfOn(),many=sfAll().length>1;
-  ln("air",[{name:many?T("Receiving, {0}",F?"SF"+F:T("all SFs")):T("Receiving"),color:F?SFC[F]:"#338ced",vals:col(8,function(x){return air(rowSum(x,2))})}].concat([{name:T("Sending"),color:F?"#dbe4f0":"#e76624",vals:sl.map(function(s){var v=txAir(s);return v==null?null:air(v)})}]),{zero:1,fmt:function(v){return pc(v,v<10?1:0)}});
+  ln("air",[{name:many?T("Receiving, {0}",F?"SF"+F:T("all SFs")):T("Receiving"),color:F?SFC[F]:"#338ced",vals:col(8,function(x){return air(rowSum(x,2))})}].concat(H&&H.fail&&H.fail.length?[{name:T("Failed receptions (estimated)"),color:"#9887ef",vals:sl.map(function(s){return air(failAir(sl,s[0]))})}]:[]).concat([{name:T("Sending"),color:F?"#dbe4f0":"#e76624",vals:sl.map(function(s){var v=txAir(s);return v==null?null:air(v)})}]),{zero:1,fmt:function(v){return pc(v,v<10?1:0)}});
   sub("noise",whole(T("Lower is better")));
   ln("noise",[{name:T("Noise floor"),color:"#338ced",vals:col(5,function(v){return v||null})}],{pad:3,fmt:function(v){return Math.round(v)+" dBm"}});
   var sn=all.map(function(f){return{name:many?sfName(f):T("Average SNR"),color:many?SFC[f]:"#338ced",vals:col(8,function(x){return x.some(function(y){return y[0]===f})?rowSf(x,f,3):null})}}).filter(function(x){return x.vals.some(function(v){return v!=null})});

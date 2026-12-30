@@ -30,6 +30,7 @@ void onDecision(uint32_t now, NodeStatistics::Decision why, uint8_t sf);   // ab
 void onAdvert(uint32_t now, const mesh::Packet* pkt, const mesh::Identity& id,
               const uint8_t* app_data, size_t app_data_len, bool shared, uint8_t sf);
 
+void noteNoise(int noise);         // call often; kept every 5 seconds for the 5-minute median
 bool sampleDue();                    // true once a minute: then call onSample()
 // tx_air_total: the node's running total in ms.
 void onSample(uint32_t now, int noise, uint16_t batt_mv, uint32_t tx_air_total, const NodePrefs& prefs);

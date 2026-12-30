@@ -2181,6 +2181,7 @@ void MyMesh::loop() {
 #ifdef WITH_STATISTICS
   for (RxFail::Entry e; radio_driver.rxFail.take(e);) StatisticsService::onRxFail(getRTCClock()->getCurrentTime(), e);
   if (const uint32_t unread = radio_driver.rxFail.takeUnread()) StatisticsService::onRxUnread(getRTCClock()->getCurrentTime(), unread);
+  StatisticsService::noteNoise((int)_radio->getNoiseFloor());
   if (StatisticsService::sampleDue()) {
     StatisticsService::onSample(getRTCClock()->getCurrentTime(), (int)_radio->getNoiseFloor(), board.getBattMilliVolts(), getTotalAirTime(), _prefs);
     StatisticsService::setRadio(getNumForced(), radio_driver.rxTiming);

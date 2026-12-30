@@ -13,6 +13,7 @@
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/CommonCLI.h>
 #include <helpers/NodeStatisticsV3.h>
+#include <helpers/NoiseMedian.h>
 #include <memory>
 #include <new>
 
@@ -177,10 +178,21 @@ static void settingsOf(const NodePrefs& p, int16_t* v) {
   v[TUNING] = (int16_t)h;
 }
 
+// One reading every 5 seconds; the 5-minute value is their median (see NoiseMedian.h).
+static NoiseMedian s_noise;
+static uint32_t s_noise_at = 0, s_noise_slot = 0;
+
+void noteNoise(int noise) {
+  if (!s_c || (uint32_t)(millis() - s_noise_at) < 5000UL) return;
+  s_noise_at = millis();
+  s_noise.add(noise);
+}
+
 void onSample(uint32_t now, int noise, uint16_t batt_mv, uint32_t tx_air_total, const NodePrefs& prefs) {
   if (!s_c) return;
   Sample v;
-  v.noise = (int16_t)noise; v.batt_mv = s_batt.add(batt_mv); v.heap_kb = (uint16_t)(ESP.getFreeHeap() / 1024);
+  v.noise = (int16_t)(s_noise.count() ? s_noise.median() : noise);
+  if (now / 300 != s_noise_slot) { s_noise_slot = now / 300; s_noise.clear(); } v.batt_mv = s_batt.add(batt_mv); v.heap_kb = (uint16_t)(ESP.getFreeHeap() / 1024);
   // The total can be reset by the operator (clear stats).
   v.tx_air_ms = tx_air_total >= s_tx_air ? tx_air_total - s_tx_air : tx_air_total;
   s_tx_air = tx_air_total;

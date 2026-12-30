@@ -65,6 +65,10 @@ def test_last_hour():
     assert out[("hour_busy", "")] == pytest.approx(0.3 + 4)
     assert out[("hour_sf_snr", "7")] == pytest.approx(3)
     assert out[("hour_sf_air", "8")] == pytest.approx(2)
+    # failed receptions count with the average airtime of the readable packets on their SF
+    h["fail"] = [[300, [[7, 9, 9, 9, 9]]], [3900, [[7, 10, 5, 5, 0], [9, 1, 0, 0, 0]]], [6900, [[8, 1, 2, 1, 1]]]]
+    model._history(h, out)
+    assert out[("hour_busy", "")] == pytest.approx(0.3 + 4 + 0.2 + 0.2)
 
 
 def test_empty_node():
