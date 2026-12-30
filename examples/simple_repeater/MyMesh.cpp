@@ -178,6 +178,10 @@ uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secr
 }
 
 // Comparison functions for qsort() - defined at file scope to avoid heap allocations
+#ifdef WITH_STATISTICS
+static uint32_t s_watchdog_seen = 0, s_watchdog_at = 0;   // for "get rx.watchdog"
+#endif
+
 static int cmp_neighbours_newest_to_oldest(const void* a, const void* b) {
   const NeighbourInfo* na = *(const NeighbourInfo**)a;
   const NeighbourInfo* nb = *(const NeighbourInfo**)b;
@@ -1900,7 +1904,12 @@ void MyMesh::buildStatsJson(char* buf, size_t buf_size) {
       "\"ip\":\"%s\",\"mqtt_queue\":%d,\"slots\":[",
       (unsigned long)(uptime_millis / 1000), (unsigned)board.getBattMilliVolts(),
       heap_free, heap_min, heap_max_alloc,
-      (int)_radio->getNoiseFloor(), (int)radio_driver.getLastRSSI(),
+#ifdef WITH_STATISTICS
+      StatisticsService::noise((int)_radio->getNoiseFloor()),   // steadied, see NoiseMedian.h
+#else
+      (int)_radio->getNoiseFloor(),
+#endif
+      (int)radio_driver.getLastRSSI(),
       radio_driver.getLastSNR(),
       (unsigned long)(getTotalAirTime() / 1000), (unsigned long)(getReceiveAirTime() / 1000),
       (unsigned long)radio_driver.getPacketsRecv(), (unsigned long)radio_driver.getPacketsSent(),
@@ -2036,6 +2045,12 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   if (strcmp(command, "get rx.fail") == 0) {     // see helpers/RxFail.h
     strcpy(reply, "> ");
     radio_driver.rxFail.formatLast(reply + 2, 155);
+    return;
+  }
+  if (strcmp(command, "get rx.watchdog") == 0) {  // restarts of listening after a silence of radio.watchdog minutes
+    if (!getNumWatchdog()) strcpy(reply, "> never");
+    else sprintf(reply, "> %lu, latest %lu min ago after %lu s without a packet", (unsigned long)getNumWatchdog(),
+                 (unsigned long)((uint32_t)(millis() - s_watchdog_at) / 60000UL), (unsigned long)(getWatchdogSilentMillis() / 1000));
     return;
   }
   if (strcmp(command, "get rx.unread") == 0) {
@@ -2182,6 +2197,7 @@ void MyMesh::loop() {
   for (RxFail::Entry e; radio_driver.rxFail.take(e);) StatisticsService::onRxFail(getRTCClock()->getCurrentTime(), e);
   if (const uint32_t unread = radio_driver.rxFail.takeUnread()) StatisticsService::onRxUnread(getRTCClock()->getCurrentTime(), unread);
   StatisticsService::noteNoise((int)_radio->getNoiseFloor());
+  if (getNumWatchdog() != s_watchdog_seen) { s_watchdog_seen = getNumWatchdog(); s_watchdog_at = millis(); }
   if (StatisticsService::sampleDue()) {
     StatisticsService::onSample(getRTCClock()->getCurrentTime(), (int)_radio->getNoiseFloor(), board.getBattMilliVolts(), getTotalAirTime(), _prefs);
     StatisticsService::setRadio(getNumForced(), radio_driver.rxTiming);

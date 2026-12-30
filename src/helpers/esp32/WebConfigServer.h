@@ -36,6 +36,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <helpers/WebConfigBatch.h>
+#include <helpers/WebConfigHold.h>
 #include <helpers/WebSessions.h>
 
 class AsyncWebServer;
@@ -167,6 +168,8 @@ private:
   volatile BatchKind _batch_kind = BATCH_CONFIG;
   uint8_t _batch_count = 0;
   uint8_t _batch_next = 0;        // drain progress (one command per tick)
+  uint32_t _batch_done_at = 0;    // see WebConfigHold.h
+  volatile bool _batch_fetched = false;
   uint32_t _batch_last_cmd = 0;
   bool _batch_reboot = false;
   bool _batch_reboot_armed = false;

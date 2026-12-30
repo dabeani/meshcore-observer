@@ -107,6 +107,7 @@ void Dispatcher::loop() {
         (uint32_t)last_radio_active_ms);
     if (wd.recover) {
       _err_flags |= ERR_EVENT_RADIO_WATCHDOG;
+      n_watchdog++; watchdog_silent_ms = (uint32_t)wd.silent_ms;   // LOCAL ADDITION
       MESH_DEBUG_PRINTLN("Radio watchdog: silent %lu ms, state=%d, recovering",
                          (unsigned long)wd.silent_ms, _radio->getRadioState());
       _radio->idle();

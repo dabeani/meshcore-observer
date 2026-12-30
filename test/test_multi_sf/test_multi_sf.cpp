@@ -1,4 +1,5 @@
 #include <helpers/NoiseMedian.h>
+#include <helpers/WebConfigHold.h>
 #include <gtest/gtest.h>
 #include <vector>
 
@@ -266,6 +267,16 @@ static uint8_t timedCR(RxTiming& t, uint32_t& now, uint8_t sf, uint8_t cr, int l
   const uint8_t r = t.done(now, sf, 62.5f, len, -90);
   now += 100000;
   return r;
+}
+
+TEST(WebConfigHold, AFinishedResultWaitsForItsOwnerButNotForever) {
+  using WebConfigHold::held;
+  EXPECT_FALSE(held(false, false, 1000, 900));    // nothing finished: nothing to keep
+  EXPECT_TRUE(held(true, false, 1000, 900));      // finished, not fetched yet
+  EXPECT_FALSE(held(true, true, 1000, 900));      // fetched: free for the next client
+  EXPECT_TRUE(held(true, false, 900 + WebConfigHold::kHoldMs - 1, 900));
+  EXPECT_FALSE(held(true, false, 900 + WebConfigHold::kHoldMs, 900));   // the owner went away
+  EXPECT_TRUE(held(true, false, 100, 0xFFFFFF00u));                     // across the clock's wrap
 }
 
 TEST(NoiseMedian, AFewLiftedValuesDoNotMoveIt) {

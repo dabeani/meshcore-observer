@@ -813,6 +813,13 @@ Packets whose header could not be read are not in this list; see `get rx.unread`
 
 ---
 
+#### View how often the radio watchdog restarted listening (repeater with the Statistics tab)
+**Usage:** `get rx.watchdog`
+
+**Output:** `> never`, or `> 2, latest 125 min ago after 300 s without a packet`, since boot. The watchdog restarts listening when nothing was received or sent for `radio.watchdog` minutes. On a quiet mesh that is harmless; if it happens while other nodes nearby still receive packets, the radio had stopped hearing.
+
+---
+
 #### View or change the AGC Reset Interval
 **Usage:**
 - `get agc.reset.interval`

@@ -171,6 +171,7 @@ protected:
   MillisecondClock* _ms;
   uint16_t _err_flags;
   uint32_t n_forced = 0;   // LOCAL ADDITION: sent although the channel had not become free for too long
+  uint32_t n_watchdog = 0, watchdog_silent_ms = 0;   // LOCAL ADDITION: radio watchdog restarts, silence before the latest
 
   Dispatcher(Radio& radio, MillisecondClock& ms, PacketManager& mgr)
     : _radio(&radio), _ms(&ms), _mgr(&mgr)
@@ -231,12 +232,15 @@ public:
   uint32_t getNumRecvDirect() const { return n_recv_direct; }
   uint16_t getErrFlags() const { return _err_flags; }  // Get error flags
   uint32_t getNumForced() const { return n_forced; }
+  uint32_t getNumWatchdog() const { return n_watchdog; }
+  uint32_t getWatchdogSilentMillis() const { return watchdog_silent_ms; }
   bool hasOutbound() const { return outbound != NULL; }
   bool isCurrentOutbound(const Packet* packet) const { return outbound == packet; }
   void resetStats() {
     n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = 0;
     _err_flags = 0;
     n_forced = 0;
+    n_watchdog = 0;
   }
 
   // helper methods

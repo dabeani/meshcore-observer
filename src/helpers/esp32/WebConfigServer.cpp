@@ -724,6 +724,7 @@ void WebConfigServer::drainBatch(uint32_t now) {
   }
   _cb->onConfigBatchEnd();
   WCLock lock(_mux);
+  _batch_done_at = millis(); _batch_fetched = false;   // WebConfigHold
   _batch_state = BATCH_DONE;
   // Assign only when a reboot is actually scheduled. finishRebootAt() returns 0
   // for "not scheduled", but _reboot_at is NOT solely batch-owned: the manual
@@ -1195,7 +1196,8 @@ void WebConfigServer::handleConfigPost(AsyncWebServerRequest* req) {
     req->send(202, "application/json", out);
     return;
   }
-  if (pre == WebConfigBatch::PostOutcome::Busy) {
+  if (pre == WebConfigBatch::PostOutcome::Busy ||
+      (!reqid_matches && WebConfigHold::held(bstate == WebConfigBatch::State::Done, _batch_fetched, millis(), _batch_done_at))) {
     // Echo the in-flight batch's reqid so the caller can tell its own retry
     // (same reqid — landed, keep polling) from another client's save.
     StaticJsonDocument<96> bd;
@@ -1378,6 +1380,7 @@ void WebConfigServer::handleConfigResult(AsyncWebServerRequest* req) {
     r["reply"] = (const char*)_batch[i].reply;
   }
   // State stays DONE (re-readable) until the next POST claims the slot.
+  if (_batch_state == BATCH_DONE) _batch_fetched = true;   // WebConfigHold
   if (WebConfigBatch::shouldArmConfirmReboot(toSpecState(_batch_state), _batch_reboot,
                                              _batch_all_ok, _batch_reboot_armed)) {
     // Confirmation delivered and every command succeeded — reboot 3 s from now
@@ -1455,7 +1458,8 @@ void WebConfigServer::handleCliPost(AsyncWebServerRequest* req) {
     req->send(202, "application/json", out);
     return;
   }
-  if (pre == WebConfigBatch::PostOutcome::Busy) {
+  if (pre == WebConfigBatch::PostOutcome::Busy ||
+      (!reqid_matches && WebConfigHold::held(bstate == WebConfigBatch::State::Done, _batch_fetched, millis(), _batch_done_at))) {
     StaticJsonDocument<96> bd;
     bd["error"] = "busy";
     bd["reqid"] = (const char*)_batch_reqid;
@@ -1610,6 +1614,7 @@ void WebConfigServer::handleCliResult(AsyncWebServerRequest* req) {
     r["reply"] = (const char*)_batch[i].reply;
   }
   if (final_read) {
+    _batch_fetched = true;   // WebConfigHold
     doc["all_ok"] = _batch_all_ok;
     const bool rebooting = WebConfigBatch::cliRebootAllowed(_batch_reboot, _batch_all_ok);
     doc["reboot"] = rebooting;

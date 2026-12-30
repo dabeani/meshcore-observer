@@ -1263,7 +1263,10 @@ function drawImprove(){
 function cli(cmd){
   var id=mkReqId(),n=0;
   function wait(){return api("/api/cli/result?reqid="+id+"&from=0",{timeout:5000}).then(function(r){var x=r.reqid===id&&(r.results||[])[0];if(x){if(x.ok===false||/^\s*err/i.test(x.reply||""))throw new Error(x.reply||T("the node refused it"));return x}if(n++>15)throw new Error(T("no answer from the node"));return new Promise(function(f){setTimeout(f,400)}).then(wait)})}
-  return post("/api/cli",{reqid:id,cmds:[cmd]}).then(wait);
+  // 409 with another request's id: someone else's command is running or its result is not fetched yet.
+  // Nothing of ours was carried out, so try again.
+  function send(k){return post("/api/cli",{reqid:id,cmds:[cmd]}).catch(function(e){if(e&&e.status===409&&e.reqid!==id&&k<12)return new Promise(function(f){setTimeout(f,350)}).then(function(){return send(k+1)});throw e})}
+  return send(0).then(wait);
 }
 function change(cmd,undo,at){
   if(A.busy)return;A.busy=cmd;A.err="";drawImprove();
