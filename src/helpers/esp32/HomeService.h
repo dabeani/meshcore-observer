@@ -22,6 +22,7 @@ struct Status {
   bool repeat, cad;
   uint16_t errors;                           // Dispatcher's ERR_EVENT_ flags
   uint32_t direct_dups, flood_dups;
+  uint32_t watchdog, rejected;               // radio watchdog restarts; received without error but unusable
   uint16_t neighbours;
   struct Cad { uint8_t sf, raise; uint32_t scans, busy, cut; } checks[8];
   int n_checks;

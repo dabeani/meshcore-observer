@@ -41,6 +41,10 @@ static MedianOf3 s_batt = {};
 static uint32_t s_now = 0, s_now_ms = 0; // the mesh clock (maybe an external RTC), for the web task
 
 static FileWriter* s_out = NULL;         // save in progress
+static uint32_t s_saved_at = 0;          // millis() of the last finished save, 0 = none since the start
+static uint8_t* s_up = NULL;             // an uploaded backup waiting for the main loop
+static size_t s_up_len = 0;
+static volatile uint8_t s_restore = 0;   // see restoreState()
 static File s_out_file;
 
 struct Lock {
@@ -218,7 +222,7 @@ void onSample(uint32_t now, int noise, uint16_t batt_mv, uint32_t tx_air_total, 
 static void endSave(bool ok) {
   if (s_out_file) s_out_file.close();
   delete s_out; s_out = NULL;
-  if (ok) s_file_number++;
+  if (ok) { s_file_number++; s_saved_at = millis(); if (!s_saved_at) s_saved_at = 1; }
   else Serial.println("Statistics: save failed");
 }
 
@@ -246,8 +250,67 @@ static void savePiece() {
   if (s_out_file.write(piece, n) != n) endSave(false);
 }
 
+// ---- backup and restore ----
+
+struct MemInput {
+  const uint8_t* p; size_t left;
+  bool read(void* to, size_t n) { if (n > left) return false; memcpy(to, p, n); p += n; left -= n; return true; }
+};
+
+bool backupReady() {
+  if (!s_c) return false;
+  if (!s_out && !s_save_asked && s_saved_at && (uint32_t)(millis() - s_saved_at) < 60000UL) return true;
+  s_save_asked = true;
+  return false;
+}
+
+bool backupSend(AsyncWebServerRequest* req) {
+  const char* path = FILES[s_file_number & 1];
+  if (!s_fs || !s_fs->exists(path)) return false;
+  req->send(*s_fs, path, "application/octet-stream", true);
+  return true;
+}
+
+size_t restoreLimit() { return sizeof(Collector) * 2; }   // every record carries 2 bytes more than in memory
+
+void* restoreAlloc(size_t n) { return allocate(n); }
+
+bool restoreOffer(void* data, size_t len) {
+  if (!s_c || s_restore == 1) return false;
+  s_up = (uint8_t*)data; s_up_len = len;
+  s_restore = 1;
+  return true;
+}
+
+int restoreState() { return s_restore; }
+
+// Main loop. The upload is checked completely (checksum) before anything is touched. What the
+// node had is saved first and stays in the other file until the save after the next.
+static void restore() {
+  uint32_t number;
+  MemInput check{s_up, s_up_len};
+  const bool ok = readFile(check, &number, (Collector*)NULL);
+  if (ok) {
+    saveNow();
+    {
+      Lock lock;
+      uint8_t self[sizeof(s_c->self)];
+      memcpy(self, s_c->self, sizeof(self));
+      s_c->clear();
+      MemInput in{s_up, s_up_len};
+      readFile(in, &number, s_c);
+      memcpy(s_c->self, self, sizeof(self));
+    }
+    saveNow();
+  }
+  free(s_up); s_up = NULL; s_up_len = 0;
+  s_restore = ok ? 2 : 3;
+  Serial.println(ok ? "Statistics: restored from a backup" : "Statistics: the upload is not a statistics file");
+}
+
 void loop() {
   if (!s_c) return;
+  if (s_restore == 1) { restore(); return; }
   if (s_save_asked) {
     saveNow();
     s_save_asked = false;                // only now: the restart after an upload waits for it
@@ -305,12 +368,49 @@ void WebConfigServer::handleStatistics(AsyncWebServerRequest* req) {
     req->send(200, "application/json", text);
     return;
   }
+  if (req->hasParam("part")) {                       // backup and restore
+    const String& p = req->getParam("part")->value();
+    if (p == "ready") { req->send(200, "application/json", StatisticsService::backupReady() ? "{\"ready\":true}" : "{\"ready\":false}"); return; }
+    if (p == "file") {
+      if (!StatisticsService::backupSend(req)) req->send(404, "application/json", "{\"error\":\"nothing saved yet\"}");
+      return;
+    }
+    if (p == "restore") {
+      char text[24];
+      snprintf(text, sizeof(text), "{\"state\":%d}", StatisticsService::restoreState());
+      req->send(200, "application/json", text);
+      return;
+    }
+  }
   uint32_t since = req->hasParam("since") ? strtoul(req->getParam("since")->value().c_str(), NULL, 10) : 0;
   auto reply = std::make_shared<StatisticsService::Reply>(req->hasParam("part") ? req->getParam("part")->value().c_str() : "live", since);
   if (!reply->ok()) { req->send(503, "application/json", "{\"error\":\"no memory\"}"); return; }
   AsyncWebServerResponse* res = req->beginChunkedResponse("application/json",
       [reply](uint8_t* out, size_t max, size_t) -> size_t { return reply->read(out, max); });
   req->send(res);
+}
+
+// POST /api/statistics: a backup file as the body. Collected in memory by statisticsBody(),
+// taken over by the main loop.
+void WebConfigServer::statisticsChunk(AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+  if (index == 0) {
+    if (_mode == MODE_OFF || !checkAuth(req) || !StatisticsService::available()) return;
+    if (total < 16 || total > StatisticsService::restoreLimit()) return;
+    req->_tempObject = StatisticsService::restoreAlloc(total);   // freed with the request unless taken over
+  }
+  if (req->_tempObject && index + len <= total) memcpy((uint8_t*)req->_tempObject + index, data, len);
+}
+
+void WebConfigServer::handleStatisticsRestore(AsyncWebServerRequest* req) {
+  if (_mode == MODE_OFF) { req->send(503); return; }
+  if (!checkAuth(req)) { req->send(401, "application/json", "{\"error\":\"auth\"}"); return; }
+  if (!StatisticsService::available()) { req->send(503, "application/json", "{\"error\":\"statistics not available\"}"); return; }
+  const size_t total = req->contentLength();
+  if (total < 16 || total > StatisticsService::restoreLimit()) { req->send(413, "application/json", "{\"error\":\"not a statistics file of this node\"}"); return; }
+  if (!req->_tempObject) { req->send(507, "application/json", "{\"error\":\"no memory\"}"); return; }
+  if (!StatisticsService::restoreOffer(req->_tempObject, total)) { req->send(409, "application/json", "{\"error\":\"busy\"}"); return; }
+  req->_tempObject = NULL;
+  req->send(202, "application/json", "{\"ok\":true}");
 }
 
 // The script of the tab, or with ?lang=de one of its translations.

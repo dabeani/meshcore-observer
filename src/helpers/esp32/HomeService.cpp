@@ -198,7 +198,8 @@ void snapshot(const Status& s, const char* stats_json) {
         ",\"sf\":", s.sf, ",\"cr\":", s.cr, ",\"extra_sf\":[");
   for (int i = 0; s.extra_sf && i < 4 && s.extra_sf[i]; i++) w.put(i ? "," : "", s.extra_sf[i]);
   w.put("],\"tx_power\":", (int)s.tx_power, ",\"repeat\":", (int)s.repeat, ",\"cad\":", (int)s.cad, ",\"errors\":", s.errors,
-        ",\"direct_dups\":", s.direct_dups, ",\"flood_dups\":", s.flood_dups, ",\"neighbours\":", s.neighbours);
+        ",\"direct_dups\":", s.direct_dups, ",\"flood_dups\":", s.flood_dups, ",\"neighbours\":", s.neighbours,
+        ",\"watchdog\":", s.watchdog, ",\"rejected\":", s.rejected);
   if (s.lat != 0 || s.lon != 0) w.put(",\"lat\":", Fix{(int64_t)(s.lat * 1000000), 1000000, 6}, ",\"lon\":", Fix{(int64_t)(s.lon * 1000000), 1000000, 6});
   if (!isnan(s.cpu_temp)) w.put(",\"cpu_temp\":", Fix{(int64_t)lroundf(s.cpu_temp * 10), 10, 1});
   w.put(",\"checks\":[");                            // [sf,scans,busy,cut off,raise]

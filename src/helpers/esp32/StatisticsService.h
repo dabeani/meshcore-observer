@@ -14,6 +14,8 @@
 #include <helpers/IdentityStore.h>   // FILESYSTEM
 #include <helpers/NodeStatistics.h>
 
+class AsyncWebServerRequest;
+
 namespace StatisticsService {
 
 bool begin(FILESYSTEM* fs, const uint8_t* pub_key);   // allocates and loads the saved statistics
@@ -40,6 +42,14 @@ void loop();                         // saves once an hour, a small piece per ca
 void saveNow();                      // main loop only; done by itself before an orderly reboot
 void requestSave();                  // from any task: the main loop saves at once
 bool savePending();                  // a requested save is not finished yet
+
+// Backup and restore over the web page. The file is the one the node saves itself.
+bool backupReady();                  // web task: true when a file saved within the last minute is there; otherwise asks for a save
+bool backupSend(AsyncWebServerRequest* req);   // sends the newest saved file; false = there is none
+size_t restoreLimit();               // an upload longer than this cannot be a statistics file of this node
+void* restoreAlloc(size_t n);        // free() it, or hand it to restoreOffer()
+bool restoreOffer(void* data, size_t len);   // web task: takes the buffer over; false = one is being worked on
+int restoreState();                  // 0 nothing, 1 waiting for the main loop, 2 taken over, 3 not a statistics file
 
 // One answer to /api/statistics, produced while it is sent. Only when available().
 class Reply {

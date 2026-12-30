@@ -349,7 +349,7 @@ var LAYOUT={
   spectrum:function(){return'<div class="sx-c w" style="margin-bottom:12px"><div class="sx-bar" id="sx-sctl"></div><canvas id="sx-spec" style="width:100%;display:block;touch-action:pan-y;cursor:crosshair"></canvas><div class="sx-leg" id="sx-sleg"></div></div>'
     +'<div class="sx-tiles" id="sx-stiles"></div><div class="sx-grid"><div class="sx-c w"><h4>'+T("Your channel")+'</h4><div class="sub">'+T("From the noise up to the strongest signal, over the last minute")+'</div><canvas id="sx-own" style="width:100%;display:block"></canvas><div class="sx-leg"><span><i style="background:#338ced"></i>'+T("no packet")+'</span><span><i style="background:#0aac23"></i>'+T("receiving a packet")+'</span><span><i style="background:#e76624"></i>'+T("sending")+'</span></div></div>'
     +card("swords",T("What can be seen"),T("In the last minute"))+card("stab",T("How often each frequency was in use"),T("Share of the last minute"))+"</div>"},
-  health:function(){return'<div class="sx-tiles" id="sx-ht"></div><div class="sx-grid">'+card("batt",T("Battery voltage"),T("Last 24 hours"))+card("heap",T("Free memory"),T("Last 24 hours"))+card("mqtt",T("MQTT servers"),"","w")+"</div>"},
+  health:function(){return'<div class="sx-tiles" id="sx-ht"></div><div class="sx-grid">'+card("batt",T("Battery voltage"),T("Last 24 hours"))+card("heap",T("Free memory"),T("Last 24 hours"))+card("mqtt",T("MQTT servers"),"","w")+(HOST?"":card("bak",T("Backup of the statistics"),T("Everything this node has collected, as one file"),"w"))+"</div>"},
   smart:function(){return'<div class="sx-grid">'+(HOST?"":card("ha","Home Assistant",T("Directly over your home network, without MQTT and without a cloud"),"w"))+card("led",T("Blue LED"),T("It is either on or off; short flashes look dimmer"))+card("scr",T("Display"),T("The small screen on the device"))+"</div>"}
 };
 function lastHour(){return H?H.slots.filter(function(s){return s[0]>nowS()-3600}):[]}
@@ -972,7 +972,40 @@ function battNote(){
         :T("How long it lasts is known after one run until the battery is empty: the voltage alone says little about it.")
       :a.length?"":T("Each run on battery is noted here, so you can see how long a charge really lasts on this node."))+"</p>"
     +(a.length?'<div class="sx-scroll"><table>'+thead([T("Unplugged"),T("Lasted"),T("Voltage"),T("Ended")])+a.slice().reverse().map(function(r){return"<tr><td>"+when(r[0])+"</td><td>"+(r[4]===2?T("at least {0}",dur(r[1]-r[0])):dur(r[1]-r[0]))+"</td><td>"+v(r[2])+" → "+v(r[3])+" V</td><td>"+how[r[4]]+"</td></tr>"}).join("")+"</table></div>":"")}
+/* backup and restore of the statistics file (portal only) */
+var BK={busy:"",file:null,msg:"",bad:false};
+function drawBackup(){
+  if(HOST)return;
+  put("bak",'<p class="sx-expl">'+T("A firmware update keeps the statistics by itself. Save the file before you erase the node completely or move to another board of the same kind.")+"</p>"
+    +(BK.file&&!BK.busy?'<p class="sx-expl" style="color:#f0a35e"><b>'+T("This replaces everything the node has collected so far with the content of {0}.",esc(BK.file.name))+'</b></p><div class="sx-bar"><button class="sx-btn go" data-bak="yes">'+T("Yes, replace")+'</button><button class="sx-btn" data-bak="no">'+T("Cancel")+"</button></div>"
+      :'<div class="sx-bar"><button class="sx-btn" data-bak="save"'+(BK.busy?" disabled":"")+">"+T("Save to a file")+'</button><button class="sx-btn" data-bak="pick"'+(BK.busy?" disabled":"")+">"+T("Restore from a file")+'</button><span class="sub" style="margin:0'+(BK.bad?";color:#f0a35e":"")+'">'+esc(BK.msg)+"</span></div>")
+    +'<input type="file" id="sx-bakf" accept=".bin" hidden>');
+}
+function bakEnd(msg,bad){BK.busy="";BK.file=null;BK.msg=msg;BK.bad=!!bad;drawBackup()}
+function bakWait(what,done,n){   // asks every second until done(answer) is true
+  return part(what).then(function(r){if(done(r))return r;if(n>40)throw new Error(T("no answer from the node"));return new Promise(function(f){setTimeout(f,1000)}).then(function(){return bakWait(what,done,(n||0)+1)})})}
+function bak(what){
+  if(what==="no"){BK.file=null;drawBackup();return}
+  if(BK.busy)return;
+  if(what==="pick"){var i=q("#sx-bakf");if(i){i.value="";i.click()}return}
+  if(what==="save"){
+    BK.busy="save";BK.msg=T("Preparing the file…");BK.bad=false;drawBackup();
+    bakWait("ready",function(r){return r.ready}).then(function(){return fetch("/api/statistics?part=file",{cache:"no-store"})}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.blob()}).then(function(blob){
+      var a=document.createElement("a"),u=URL.createObjectURL(blob);a.href=u;a.download="meshcore-statistics-"+new Date().toISOString().slice(0,10)+".bin";document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},10000);bakEnd("")
+    }).catch(function(e){bakEnd(T("The file could not be prepared:")+" "+e.message,1)});
+    return}
+  if(what==="yes"&&BK.file){
+    var f=BK.file;BK.busy="load";BK.msg=T("Sending the file…");BK.bad=false;drawBackup();
+    fetch("/api/statistics",{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:f}).then(function(r){
+      if(r.status===202)return bakWait("restore",function(x){return x.state>1});
+      return r.json().catch(function(){return{}}).then(function(j){throw new Error(j.error||("HTTP "+r.status))})
+    }).then(function(x){
+      if(x.state!==2)throw new Error(T("this is not a statistics file of this kind of node"));
+      bakEnd(T("The statistics were restored."));toast(T("The statistics were restored."));setTimeout(function(){location.reload()},1500)
+    }).catch(function(e){bakEnd(T("Not restored:")+" "+e.message,1)})}
+}
 function drawHealth(){
+  drawBackup();
   if(S&&S.uptime_s!=null)put("ht",tile(T("Uptime"),dur(S.uptime_s),"",T("since the last restart"))+(S.batt_mv?tile(T("Battery"),dec(S.batt_mv/1e3,2),"V",H&&H.batt_runs?battOpen()?T("on battery for {0}",dur(battOpen()[1]-battOpen()[0])):T("not running on battery"):""):tile(T("Battery"),"—","",T("none connected")))+tile(T("Free memory"),Math.round(S.heap_free/1024),"KB",T("lowest since the restart: {0} KB",Math.round(S.heap_min/1024)))
     +tile(T("WiFi signal"),S.wifi_rssi==null?"—":S.wifi_rssi,S.wifi_rssi==null?"":"dBm",S.wifi_rssi==null?esc(S.network_medium||""):S.wifi_rssi>-60?T("strong"):S.wifi_rssi>-75?T("good"):T("weak"))
     +tile(T("Send queue"),S.tx_queue,"",T("waiting for the radio"))+(L&&L.forced!=null?tile(T("Sent on a busy channel"),num(L.forced),"",T("no gap within 4 seconds, since the last restart")):"")+tile(T("MQTT queue"),S.mqtt_queue,"",T("waiting for the network")));
@@ -1537,7 +1570,7 @@ function init(){
   root=$("#t-statistics");
   tipEl=document.createElement("div");tipEl.className="sx-tip";document.body.appendChild(tipEl);
   root.addEventListener("click",function(e){
-    var b=e.target.closest("[data-v],[data-s],tr[data-k],[data-t],[data-sf],[data-links],[data-radar],[data-close],[data-flow],[data-adv],[data-ask],[data-yes],[data-no],[data-undo],[data-back],[data-tab],[data-band],[data-hold],[data-smart],[data-smartask]");if(!b)return;var d=b.dataset;
+    var b=e.target.closest("[data-v],[data-s],tr[data-k],[data-t],[data-sf],[data-links],[data-radar],[data-close],[data-flow],[data-adv],[data-ask],[data-yes],[data-no],[data-undo],[data-back],[data-tab],[data-band],[data-hold],[data-smart],[data-smartask],[data-bak]");if(!b)return;var d=b.dataset;
     if(d.v)go(d.v);
     else if(d.sf){F=+d.sf;tip("");G.hot=G.sel=null;G.pulses=[];M.pulses=[];draw()}
     else if(d.flow){var fl=flowList().filter(function(x){return x[0]===+d.flow})[0];if(fl){pickFlow(fl,1);drawReplay();if(innerWidth<=900)q("#sx-rtitle").scrollIntoView({behavior:calm?"auto":"smooth",block:"start"})}}
@@ -1555,11 +1588,12 @@ function init(){
     else if(d.tab)$('#tabs button[data-t="'+d.tab+'"]').click();
     else if(d.smart)smartSet("ha.key",d.smart);
     else if(d.smartask!=null){B.ask=d.smartask;drawSmart()}
+    else if(d.bak)bak(d.bak);
     else if(d.band){W.band=+d.band;W.hold=0;W.wait=0;toast(T("Changing the range…"));specPoll()}
     else if(d.hold){W.hold=W.hold?0:performance.now();if(!W.hold)W.rows=[];drawSpectrum()}
     else if(d.close){M.sel=null;mapInfo()}
   });
-  root.addEventListener("change",function(e){var k=e.target.dataset.set;if(k)smartSet(k,e.target.value)});
+  root.addEventListener("change",function(e){if(e.target.id==="sx-bakf"){BK.file=e.target.files[0]||null;BK.msg="";drawBackup();return}var k=e.target.dataset.set;if(k)smartSet(k,e.target.value)});
   root.addEventListener("input",function(e){if(e.target.dataset.set&&e.target.type==="range")e.target.nextElementSibling.textContent=e.target.value+PC});
   root.addEventListener("pointermove",function(e){if(e.target.tagName==="CANVAS"&&e.target.id!=="sx-rain"&&e.target.id!=="sx-stage"&&e.target.id!=="sx-own")return;var m=e.target.closest("[data-tip]");tip(m?m.dataset.tip:"",e);
     root.querySelectorAll(".cross").forEach(function(l){l.style.display="none"});

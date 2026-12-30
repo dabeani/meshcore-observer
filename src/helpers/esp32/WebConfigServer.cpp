@@ -793,6 +793,21 @@ void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler
   portEXIT_CRITICAL(&s_wc_route_mux);
 }
 
+#ifdef WITH_STATISTICS
+// LOCAL ADDITION: like dispatchRequest(), for the body of an uploaded statistics backup.
+void WebConfigServer::statisticsBody(AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+  WebConfigServer* target = NULL;
+  portENTER_CRITICAL(&s_wc_route_mux);
+  if (_active != NULL) { target = _active; target->_handler_refs++; }
+  portEXIT_CRITICAL(&s_wc_route_mux);
+  if (target == NULL) return;
+  target->statisticsChunk(req, data, len, index, total);
+  portENTER_CRITICAL(&s_wc_route_mux);
+  if (target->_handler_refs > 0) target->_handler_refs--;
+  portEXIT_CRITICAL(&s_wc_route_mux);
+}
+#endif
+
 void WebConfigServer::registerRoutes() {
   _server->on("/", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleRoot); });
   _server->on("/api/status", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatus); });
@@ -815,6 +830,8 @@ void WebConfigServer::registerRoutes() {
   _server->on("/api/stats", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStats); });
 #ifdef WITH_STATISTICS
   _server->on("/api/statistics", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatistics); });
+  _server->on("/api/statistics", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatisticsRestore); },
+              NULL, statisticsBody);   // LOCAL ADDITION: restore from a backup file
   _server->on("/api/spectrum", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleSpectrum); });
   _server->on("/statistics.js", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatisticsUi); });
 #endif

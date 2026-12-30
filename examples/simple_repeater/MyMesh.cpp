@@ -1967,6 +1967,10 @@ void MyMesh::homeSnapshot() {
   s.freq = _prefs.freq; s.bw = _prefs.bw; s.sf = _prefs.sf; s.cr = _prefs.cr;
   s.tx_power = _prefs.tx_power_dbm; s.repeat = !_prefs.disable_fwd; s.cad = _prefs.cad_enabled;
   s.errors = _err_flags;
+  s.watchdog = getNumWatchdog();
+#ifdef WITH_STATISTICS
+  s.rejected = s_rx_reject.total();
+#endif
   s.direct_dups = ((NodeMeshTables *)getTables())->getNumDirectDups();
   s.flood_dups = ((NodeMeshTables *)getTables())->getNumFloodDups();
 #if MAX_NEIGHBOURS

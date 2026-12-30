@@ -906,6 +906,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/statistics":   # WITH_STATISTICS builds
             if self._need_auth():
                 return
+            what = parse_qs(urlsplit(self.path).query).get("part", [""])[0]
+            if what == "ready":
+                return self._json(200, {"ready": True})
+            if what == "restore":
+                return self._json(200, {"state": 2})
+            if what == "file":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition", 'attachment; filename="stats_a.bin"')
+                self.send_header("Content-Length", "16")
+                self.end_headers()
+                self.wfile.write(b"mock statistics\n")
+                return
             return self._json(200, statistics_mock.reply(parse_qs(urlsplit(self.path).query)))
         if path == "/api/home":         # WITH_HOME_ASSISTANT builds
             return self._home("GET")
@@ -952,6 +965,11 @@ class Handler(BaseHTTPRequestHandler):
             if self._need_auth():
                 return
             return self._json(200, {"ok": True})
+        if path == "/api/statistics":   # restore from a backup file
+            if self._need_auth():
+                return
+            self._read_body()
+            return self._json(202, {"ok": True})
         if path == "/api/firmware":
             if self._need_auth():
                 return

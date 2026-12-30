@@ -250,6 +250,9 @@ private:
   void handleStatistics(AsyncWebServerRequest* req);
   void handleStatisticsUi(AsyncWebServerRequest* req);
   void handleSpectrum(AsyncWebServerRequest* req);
+  void handleStatisticsRestore(AsyncWebServerRequest* req);
+  void statisticsChunk(AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total);
+  static void statisticsBody(AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total);
 #endif
   void handleScan(AsyncWebServerRequest* req);
   void handlePresets(AsyncWebServerRequest* req);

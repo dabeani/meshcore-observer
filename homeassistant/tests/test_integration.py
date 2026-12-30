@@ -70,6 +70,12 @@ async def test_sensors(hass, entry):
     assert float(state(hass, "sensor", "hour_busy").state) > 0
     assert state(hass, "binary_sensor", "radio_error").state == "on"
     assert state(hass, "binary_sensor", "radio_error").attributes["channel_busy"] is True
+    assert state(hass, "binary_sensor", "on_battery").state == "on"
+    assert float(state(hass, "sensor", "battery_left").state) == pytest.approx((33000 - 7500) / 3600, abs=.01)
+    assert state(hass, "sensor", "watchdog").state == "2" and state(hass, "sensor", "rejected").state == "12"
+    full, noise = state(hass, "binary_sensor", "channel_full"), state(hass, "binary_sensor", "noise_high")
+    assert full.attributes["limit"] == 50 and full.state == ("on" if full.attributes["value"] >= 50 else "off")
+    assert noise.attributes["limit"] == -100 and noise.state == ("on" if noise.attributes["value"] >= -100 else "off")
     entries = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
     kinds = {e.unique_id for e in entries}
     assert len(kinds) == len(entries) > 130
@@ -119,8 +125,12 @@ async def test_adding_by_hand(hass, mock_server, key):
     await hass.async_block_till_done()
     # changing an option reloads: without the neighbours' sensors, without the map
     o = await hass.config_entries.options.async_init(r["result"].entry_id)
-    await hass.config_entries.options.async_configure(o["flow_id"], {"neighbours": False, "map": False, "activity": True})
+    await hass.config_entries.options.async_configure(o["flow_id"], {"neighbours": False, "map": False, "activity": True, "busy_limit": 1, "noise_limit": -130})
     await hass.async_block_till_done()
+    for what, limit in (("channel_full", 1), ("noise_high", -130)):      # the limits from the settings apply
+        s = hass.states.get(er.async_get(hass).async_get_entity_id("binary_sensor", DOMAIN, f"{NODE}_{what}"))
+        assert s.attributes["limit"] == limit and s.state == ("on" if s.attributes["value"] >= limit else "off"), what
+    assert s.state == "on"                                               # any noise value is above -130
     assert not hass.states.async_entity_ids("geo_location")
     assert r["result"].state is ConfigEntryState.LOADED
 

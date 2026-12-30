@@ -370,7 +370,7 @@ class Home:
             return 404, {"error": "part"}
         return 200, {"age_ms": 1200, "lat": HOME[0], "lon": HOME[1], "settings": dict(self.set_, has_led=True), "api": 2, "id": "ee0142aabbccddee", "name": "Mock Repeater",
                      "fw": "v1.19.0-mock", "board": "Wio-LR2021 Dev Kit", "reset": "Power on", "freq": 869.618, "bw": 62.5, "sf": 7, "cr": 5,
-                     "extra_sf": [8, 9], "tx_power": 22, "repeat": 1, "cad": 1, "errors": 2, "direct_dups": 31, "flood_dups": 940, "neighbours": 6,
+                     "extra_sf": [8, 9], "tx_power": 22, "repeat": 1, "cad": 1, "errors": 2, "direct_dups": 31, "flood_dups": 940, "neighbours": 6, "watchdog": 2, "rejected": 12,
                      "cpu_temp": 47.5, "checks": [[7, 200, 30, 1, 2], [8, 90, 3, 0, 0]],
                      # battery 4.02 V, outside 21.5 °C and 48 %, a voltage on channel 2, chip 47.5 °C
                      "lpp": "01740192" + "016700d7" + "016860" + "027404e2" + "016701db", "stats": stats}

@@ -71,6 +71,22 @@ def test_last_hour():
     assert out[("hour_busy", "")] == pytest.approx(0.3 + 4 + 0.2 + 0.2)
 
 
+def test_battery_runs():
+    went_off, charger = [1000, 34000, 4168, 2940, 2], [50000, 60000, 4010, 3650, 1]
+    assert model.battery([]) == {("on_battery", ""): False, ("battery_since", ""): None, ("battery_left", ""): None, ("battery_last", ""): None}
+    v = model.battery([went_off, charger])                      # on the charger; the latest run ended by it
+    assert v[("on_battery", "")] is False and v[("battery_last", "")] == pytest.approx(10000 / 3600)
+    v = model.battery([went_off, charger, [90000, 97200, 4160, 3810, 0]])
+    assert v[("on_battery", "")] is True and v[("battery_since", "")].timestamp() == 90000
+    assert v[("battery_left", "")] == pytest.approx((33000 - 7200) / 3600)   # by the run that went on until the node went off
+    assert model.battery([went_off, [90000, 97200, 3900, 3810, 0]])[("battery_left", "")] is None   # began at another charge
+    assert model.battery([charger, [90000, 97200, 4010, 3810, 0]])[("battery_left", "")] is None    # no run to the end yet
+    assert model.battery([went_off, [90000, 130000, 4160, 3000, 0]])[("battery_left", "")] == 0     # already longer than last time
+    out = {}
+    model._history({"now": 0, "slots": []}, out)                # older firmware: no sensors
+    assert ("on_battery", "") not in out
+
+
 def test_empty_node():
     """Right after the first start: no clock, nothing heard."""
     st = {"sf": 7, "stats": None}
