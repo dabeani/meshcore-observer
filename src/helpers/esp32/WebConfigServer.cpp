@@ -539,6 +539,7 @@ void WebConfigServer::finalizeTeardown() {
   _stop_warned = false;
   _reboot_at = 0;
   _batch_state = BATCH_IDLE;
+  _readq.clear();   // LOCAL ADDITION
   _batch_next = 0;
   _batch_reboot_armed = false;
   memset(_session_secret, 0, sizeof(_session_secret));
@@ -613,6 +614,7 @@ void WebConfigServer::tick(uint32_t now) {
   if (_dns) _dns->processNextRequest();
 
   if (_batch_state == BATCH_PENDING) drainBatch(now);
+  else drainRead(now);   // LOCAL ADDITION
 
   if (WebConfigBatch::rebootDue(_reboot_at, now)) {
     Serial.printf("WC: rebooting now (%s)\n", _batch_reboot_armed ? "confirmed" : "fallback");
@@ -824,6 +826,9 @@ void WebConfigServer::registerRoutes() {
   _server->on("/api/config", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleConfigPost); },
               NULL, collectBody);
   // Same specific-route-first rule as /api/config above.
+  _server->on("/api/read", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleReadResult); });   // LOCAL ADDITION
+  _server->on("/api/read", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleReadPost); },
+              NULL, collectBody);
   _server->on("/api/cli/result", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleCliResult); });
   _server->on("/api/cli", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleCliPost); },
               NULL, collectBody);
@@ -1975,6 +1980,61 @@ void WebConfigServer::handleFirmwareDone(AsyncWebServerRequest* req) {
   String out;
   serializeJson(ed, out);
   req->send(up->code ? up->code : 400, "application/json", out);
+}
+
+// ---------------------------------------------------------------------------
+// LOCAL ADDITION: read-only commands (WebReadQueue.h). POST /api/read {reqid, cmd},
+// then GET /api/read?reqid=... until the state is "done".
+// ---------------------------------------------------------------------------
+
+void WebConfigServer::handleReadPost(AsyncWebServerRequest* req) {
+  if (_mode == MODE_OFF) { req->send(503); return; }
+  if (!checkAuth(req)) { req->send(401, "application/json", "{\"error\":\"auth\"}"); return; }
+  const char* body = (const char*)req->_tempObject;
+  StaticJsonDocument<384> doc;
+  if (!body || deserializeJson(doc, body) != DeserializationError::Ok) { req->send(400, "application/json", "{\"error\":\"bad json\"}"); return; }
+  const char* reqid = doc["reqid"] | "";
+  const char* cmd = doc["cmd"] | "";
+  if (!wcIsValidReqId(reqid)) { req->send(400, "application/json", "{\"error\":\"bad reqid\"}"); return; }
+  if (strchr(cmd, '\r') || strchr(cmd, '\n')) { req->send(400, "application/json", "{\"error\":\"not a read command\"}"); return; }
+  WebReadQueue::Post r;
+  { WCLock lock(_mux); r = _readq.post(reqid, cmd, millis()); }
+  if (r == WebReadQueue::REFUSED) req->send(400, "application/json", "{\"error\":\"not a read command\"}");
+  else if (r == WebReadQueue::FULL) req->send(409, "application/json", "{\"error\":\"busy\"}");
+  else req->send(202, "application/json", "{\"state\":\"queued\"}");
+}
+
+void WebConfigServer::handleReadResult(AsyncWebServerRequest* req) {
+  if (_mode == MODE_OFF) { req->send(503); return; }
+  if (!checkAuth(req)) { req->send(401, "application/json", "{\"error\":\"auth\"}"); return; }
+  if (!req->hasParam("reqid")) { req->send(400, "application/json", "{\"error\":\"bad reqid\"}"); return; }
+  String reqid = req->getParam("reqid")->value();
+  StaticJsonDocument<384> out;
+  WebReadQueue::State st;
+  {
+    WCLock lock(_mux);
+    const char* reply = "";
+    st = _readq.result(reqid.c_str(), &reply);
+    if (st == WebReadQueue::DONE) out["reply"] = String(reply);   // a copy: the entry may be reused after the lock
+  }
+  if (st == WebReadQueue::FREE) { req->send(404, "application/json", "{\"error\":\"unknown request\"}"); return; }
+  out["state"] = st == WebReadQueue::DONE ? "done" : "waiting";
+  String text;
+  serializeJson(out, text);
+  req->send(200, "application/json", text);
+}
+
+// Loop task, one command per call, only while the slot has nothing to run.
+void WebConfigServer::drainRead(uint32_t now) {
+  WCLock lock(_mux);
+  WebReadQueue::Entry* x = _readq.next();
+  if (!x) return;
+  x->reply[0] = 0;
+  char cmd[sizeof(x->cmd)];
+  strcpy(cmd, x->cmd);                 // execCommand may write into its command
+  _cb->execCommand(cmd, x->reply);
+  if (wcIsSecretReadCommand(x->cmd)) wcMaskSecretReply(x->reply);
+  _readq.done(x, now);
 }
 
 #endif  // ESP_PLATFORM && WITH_MQTT_BRIDGE

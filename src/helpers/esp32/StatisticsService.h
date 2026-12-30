@@ -27,7 +27,7 @@ void onTx(uint32_t now, const mesh::Packet* pkt, int len, uint8_t sf, uint32_t a
 void onRxFail(uint32_t now, const RxFail::Entry& e);
 void onRxUnread(uint32_t now, uint32_t n);          // packet starts the radio could not read
 void onTxFail();
-void setRadio(uint32_t forced, const RxTiming& t);   // Dispatcher::getNumForced(); once a minute
+void setRadio(uint32_t forced, const RxTiming& t, const uint32_t* rejected = NULL);   // rejected: RxReject::n   // Dispatcher::getNumForced(); once a minute
 void onDecision(uint32_t now, NodeStatistics::Decision why, uint8_t sf);   // about a received flood packet
 void onAdvert(uint32_t now, const mesh::Packet* pkt, const mesh::Identity& id,
               const uint8_t* app_data, size_t app_data_len, bool shared, uint8_t sf);

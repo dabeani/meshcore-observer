@@ -2,6 +2,7 @@
 #include <helpers/NoiseMedian.h>
 #include <helpers/WebConfigHold.h>
 #include <helpers/RxReject.h>
+#include <helpers/WebReadQueue.h>
 #include <gtest/gtest.h>
 #include <vector>
 
@@ -348,6 +349,56 @@ TEST(WebConfigHold, AFinishedResultWaitsForItsOwnerButNotForever) {
   EXPECT_TRUE(held(true, false, 900 + WebConfigHold::kHoldMs - 1, 900));
   EXPECT_FALSE(held(true, false, 900 + WebConfigHold::kHoldMs, 900));   // the owner went away
   EXPECT_TRUE(held(true, false, 100, 0xFFFFFF00u));                     // across the clock's wrap
+}
+
+TEST(WebReadQueue, ReadsWaitInLineAndNobodyIsRefused) {
+  WebReadQueue q;
+  const char* reply = NULL;
+  EXPECT_EQ(WebReadQueue::REFUSED, q.post("a", "set name x", 0));       // changes something: not here
+  EXPECT_EQ(WebReadQueue::REFUSED, q.post("a", "reboot", 0));
+  EXPECT_EQ(WebReadQueue::REFUSED, q.post("", "get name", 0));
+  EXPECT_EQ(WebReadQueue::REFUSED, q.post("a", "get aaaaaaaaaabbbbbbbbbbccccccccccddddddddddeeeeeeeeeeffffffffffg", 0));
+  EXPECT_EQ(NULL, q.next());
+  EXPECT_EQ(WebReadQueue::QUEUED, q.post("a", "get name", 10));
+  EXPECT_EQ(WebReadQueue::QUEUED, q.post("b", "stats-core", 11));
+  EXPECT_EQ(WebReadQueue::KNOWN, q.post("a", "get name", 12));           // sent twice: runs once
+  EXPECT_EQ(WebReadQueue::WAITING, q.result("a", &reply));
+  EXPECT_EQ(WebReadQueue::FREE, q.result("zz", &reply));
+  WebReadQueue::Entry* x = q.next();                                    // in the order they came
+  ASSERT_NE(nullptr, x);
+  EXPECT_STREQ("get name", x->cmd);
+  strcpy(x->reply, "> node");
+  q.done(x, 20);
+  x = q.next();
+  EXPECT_STREQ("stats-core", x->cmd);
+  q.done(x, 21);
+  EXPECT_EQ(NULL, q.next());
+  EXPECT_EQ(WebReadQueue::DONE, q.result("a", &reply));
+  EXPECT_STREQ("> node", reply);
+  EXPECT_EQ(WebReadQueue::DONE, q.result("a", &reply));                  // the answer got lost: ask again
+  EXPECT_STREQ("> node", reply);
+}
+
+TEST(WebReadQueue, AFullQueueGivesUpFetchedResultsFirstThenOldOnes) {
+  WebReadQueue q;
+  const char* reply = NULL;
+  char id[8];
+  for (int i = 0; i < WebReadQueue::kSlots; i++) {
+    snprintf(id, sizeof(id), "r%d", i);
+    EXPECT_EQ(WebReadQueue::QUEUED, q.post(id, "get name", 100));
+  }
+  EXPECT_EQ(WebReadQueue::FULL, q.post("more", "get name", 100));        // all waiting: nothing may go
+  while (WebReadQueue::Entry* x = q.next()) q.done(x, 200);
+  EXPECT_EQ(WebReadQueue::FULL, q.post("more", "get name", 300));        // finished, but nobody fetched them yet
+  EXPECT_EQ(WebReadQueue::DONE, q.result("r3", &reply));
+  EXPECT_EQ(WebReadQueue::QUEUED, q.post("more", "get name", 300));      // the fetched one made room
+  EXPECT_EQ(WebReadQueue::FREE, q.result("r3", &reply));
+  EXPECT_EQ(WebReadQueue::FULL, q.post("more2", "get name", 300));
+  EXPECT_EQ(WebReadQueue::QUEUED, q.post("more2", "get name", 200 + WebReadQueue::kKeepMs));   // never fetched: the oldest goes
+  EXPECT_EQ(WebReadQueue::FREE, q.result("r0", &reply));
+  EXPECT_EQ(WebReadQueue::DONE, q.result("r1", &reply));
+  q.clear();
+  EXPECT_EQ(WebReadQueue::FREE, q.result("r1", &reply));
 }
 
 TEST(RxReject, CountsByReasonAndSFAndKeepsTheLatest) {

@@ -29,6 +29,7 @@ MeshCore. The general description of MeshCore is in the [original README](../REA
 | ![Suggestions](../docs/_assets/observer/portal-improve.jpg) | ![Spectrum](../docs/_assets/observer/portal-spectrum.jpg) |
 | ![Replay of a packet](../docs/_assets/observer/portal-replay.jpg) | ![What the repeater contributes](../docs/_assets/observer/portal-repeater.jpg) |
 | ![Home Assistant](../docs/_assets/observer/ha-overview.jpg) | ![Map in Home Assistant](../docs/_assets/observer/ha-map.jpg) |
+| ![The device: battery runs and memory](../docs/_assets/observer/portal-device.jpg) | ![The device in Home Assistant](../docs/_assets/observer/ha-device.jpg) |
 
 *All pictures come from the simulator in this repository. Names, positions and values are invented.*
 

@@ -37,6 +37,7 @@
 #include <freertos/semphr.h>
 #include <helpers/WebConfigBatch.h>
 #include <helpers/WebConfigHold.h>
+#include <helpers/WebReadQueue.h>
 #include <helpers/WebSessions.h>
 
 class AsyncWebServer;
@@ -245,6 +246,11 @@ private:
   void handleConfigResult(AsyncWebServerRequest* req);
   void handleCliPost(AsyncWebServerRequest* req);
   void handleCliResult(AsyncWebServerRequest* req);
+  // LOCAL ADDITION: read-only commands wait in a queue instead of the one slot (WebReadQueue.h)
+  WebReadQueue _readq;
+  void handleReadPost(AsyncWebServerRequest* req);
+  void handleReadResult(AsyncWebServerRequest* req);
+  void drainRead(uint32_t now);
   void handleStats(AsyncWebServerRequest* req);
 #ifdef WITH_STATISTICS   // bodies in StatisticsService.cpp
   void handleStatistics(AsyncWebServerRequest* req);

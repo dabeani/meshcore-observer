@@ -154,7 +154,12 @@ void onTx(uint32_t now, const mesh::Packet* pkt, int len, uint8_t sf, uint32_t a
 void onRxFail(uint32_t now, const RxFail::Entry& e) { if (s_c) { Lock lock; s_c->onRxFail(now, e); } }
 void onRxUnread(uint32_t now, uint32_t n) { if (s_c) { Lock lock; s_c->onRxUnread(now, n); } }
 void onTxFail() { if (s_c) { Lock lock; s_c->onTxFail(); } }
-void setRadio(uint32_t forced, const RxTiming& t) { if (s_c) { Lock lock; s_c->forced = forced; s_c->timing = t; } }
+void setRadio(uint32_t forced, const RxTiming& t, const uint32_t* rejected) {
+  if (!s_c) return;
+  Lock lock;
+  s_c->forced = forced; s_c->timing = t;
+  if (rejected) memcpy(s_c->rejected, rejected, sizeof(s_c->rejected));
+}
 void onDecision(uint32_t now, Decision why, uint8_t sf) { if (s_c) { Lock lock; s_c->onDecision(now, why, sf); } }
 
 void onAdvert(uint32_t now, const mesh::Packet* pkt, const mesh::Identity& id,

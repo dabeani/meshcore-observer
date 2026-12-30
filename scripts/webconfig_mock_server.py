@@ -842,6 +842,9 @@ def run_cli(cfg, line):
     return False, "Unknown command"
 
 
+READS = {}   # reqid -> reply of /api/read
+
+
 def valid_reqid(reqid):
     return isinstance(reqid, str) and bool(re.fullmatch(r"[0-9A-Fa-f]{16}", reqid))
 
@@ -899,6 +902,13 @@ class Handler(BaseHTTPRequestHandler):
             if self._need_auth():
                 return
             return self._cli_result()
+        if path == "/api/read":         # read-only commands, see src/helpers/WebReadQueue.h
+            if self._need_auth():
+                return
+            reqid = parse_qs(urlsplit(self.path).query).get("reqid", [""])[0]
+            if reqid not in READS:
+                return self._json(404, {"error": "unknown request"})
+            return self._json(200, {"state": "done", "reply": READS[reqid]})
         if path == "/api/stats":
             if self._need_auth():
                 return
@@ -961,6 +971,25 @@ class Handler(BaseHTTPRequestHandler):
             if self._need_auth():
                 return
             return self._cli_post()
+        if path == "/api/read":
+            if self._need_auth():
+                return
+            try:
+                body = json.loads(self._read_body() or b"{}")
+            except ValueError:
+                return self._json(400, {"error": "bad json"})
+            reqid, cmd = body.get("reqid", ""), str(body.get("cmd", ""))
+            if not valid_reqid(reqid):
+                return self._json(400, {"error": "bad reqid"})
+            if not cmd.startswith(("get ", "stats-")) or len(cmd) > 63:
+                return self._json(400, {"error": "not a read command"})
+            reply = statistics_mock.HOME_API.cli(cmd)
+            if reply is None:
+                _, reply = run_cli(ST.cfg, cmd)
+            if cli_reads_secret(cmd):
+                reply = "> ******** (serial only)"
+            READS[reqid] = reply
+            return self._json(202, {"state": "queued"})
         if path == "/api/reboot":
             if self._need_auth():
                 return

@@ -590,6 +590,7 @@ public:
   }
   // Since boot, not saved:
   uint32_t forced = 0;     // sent although the channel did not become free
+  uint32_t rejected[5] = {};   // received without an error but unusable, by reason (RxReject.h); since the restart
   RxTiming timing;         // coding rates of the received packets
 
   void onSettings(uint32_t now, const int16_t* v) {
@@ -745,7 +746,8 @@ private:
       case 0:
         c.end = seq;         // what arrives while this reply is on its way belongs to the next one
         w.put("{\"now\":", c.now, ",\"seq\":", seq, ",\"since\":", d.since, ",\"tx\":", d.tx, ",\"tx_fail\":", d.tx_fail,
-              ",\"bytes_tx\":", d.bytes_tx, ",\"forced\":", forced, ",\"cr\":"); timingJson(w);
+              ",\"bytes_tx\":", d.bytes_tx, ",\"forced\":", forced,
+              ",\"rejected\":[", rejected[0], ",", rejected[1], ",", rejected[2], ",", rejected[3], ",", rejected[4], "],\"cr\":"); timingJson(w);
         w.put(",\"hour\":", d.busiest_hour, ",\"hour_rx\":", d.busiest_hour_rx, ",\"sfs\":[");
         return nextSection(c);
       case 1:                // "sf":0 = unknown

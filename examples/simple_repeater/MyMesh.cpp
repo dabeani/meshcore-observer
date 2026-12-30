@@ -2231,7 +2231,7 @@ void MyMesh::loop() {
   if (getNumWatchdog() != s_watchdog_seen) { s_watchdog_seen = getNumWatchdog(); s_watchdog_at = millis(); }
   if (StatisticsService::sampleDue()) {
     StatisticsService::onSample(getRTCClock()->getCurrentTime(), (int)_radio->getNoiseFloor(), board.getBattMilliVolts(), getTotalAirTime(), _prefs);
-    StatisticsService::setRadio(getNumForced(), radio_driver.rxTiming);
+    StatisticsService::setRadio(getNumForced(), radio_driver.rxTiming, s_rx_reject.n);
   }
   StatisticsService::loop();
   SpectrumService::loop(radio_driver);

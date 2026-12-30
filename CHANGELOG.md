@@ -10,6 +10,9 @@ upstream MeshCore `dev` branch, which generally pulls in a new MeshCore software
 
 ### December 2026
 
+- **Improvement** — Web page with several clients: commands that only read (`get …`, `stats-…`) wait in their own queue on the node instead of the one shared slot. Six clients reading without a pause got every answer, in 0.2 seconds on average; before, some ended as "busy" after several seconds  <sub>2026-12-31</sub>
+- **New** — Statistics tab, Radio: how many packets arrived without an error since the restart but could not be used, by reason  <sub>2026-12-31</sub>
+- **Improvement** · **Upstream** — Taken over from `observer-firmware`: the marwoj MQTT preset logs in with the node's own key (JWT) instead of a shared username and password  <sub>2026-12-31</sub>
 - **New** — Statistics tab, Device: backup of the statistics. "Save to a file" downloads everything the node has collected; "Restore from a file" puts it back, for example after a full erase. The upload is checked completely before anything is replaced, and what the node had stays in its second file until the save after the next  <sub>2026-12-30</sub>
 - **New** — Home Assistant (integration 1.4.5): sensors "Running on battery", "On battery since", "Battery time left (by the last run)", "Last run on battery", "Radio watchdog restarts" and "Received but unusable packets"; warning sensors "Channel full" and "Noise high" with limits in the integration's settings (50 % and −100 dBm by default), for automations and notifications  <sub>2026-12-30</sub>
 - **New** — `get rx.reject`: packets the radio received without an error but the mesh could not use, by reason and spreading factor, with the latest one; `get rx.reject.last` shows the first bytes of the latest three. Counting only  <sub>2026-12-30</sub>
