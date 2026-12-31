@@ -10,6 +10,7 @@ upstream MeshCore `dev` branch, which generally pulls in a new MeshCore software
 
 ### December 2026
 
+- **Improvement** — LR2021: the radio chip is asked for what the firmware had to estimate. Packet starts it could not read are counted by the chip itself (polling had found about a third of them, so the number in the Statistics tab rises); the coding rate of each packet comes from the chip's timestamps, exact to a few microseconds; `get chip` shows the chip's temperature, `get chip.rx` its counters next to the firmware's, `get chip.gain` how often strong signals made the receiver turn itself down. All of it only reads from the chip. Home Assistant (integration 1.4.7): sensors for the radio chip's temperature and the turned-down share  <sub>2026-12-31</sub>
 - **Improvement** — Web page with several clients: commands that only read (`get …`, `stats-…`) wait in their own queue on the node instead of the one shared slot. Six clients reading without a pause got every answer, in 0.2 seconds on average; before, some ended as "busy" after several seconds  <sub>2026-12-31</sub>
 - **New** — Statistics tab, Radio: how many packets arrived without an error since the restart but could not be used, by reason  <sub>2026-12-31</sub>
 - **Improvement** · **Upstream** — Taken over from `observer-firmware`: the marwoj MQTT preset logs in with the node's own key (JWT) instead of a shared username and password  <sub>2026-12-31</sub>

@@ -202,6 +202,8 @@ void snapshot(const Status& s, const char* stats_json) {
         ",\"watchdog\":", s.watchdog, ",\"rejected\":", s.rejected);
   if (s.lat != 0 || s.lon != 0) w.put(",\"lat\":", Fix{(int64_t)(s.lat * 1000000), 1000000, 6}, ",\"lon\":", Fix{(int64_t)(s.lon * 1000000), 1000000, 6});
   if (!isnan(s.cpu_temp)) w.put(",\"cpu_temp\":", Fix{(int64_t)lroundf(s.cpu_temp * 10), 10, 1});
+  if (!isnan(s.radio_temp)) w.put(",\"radio_temp\":", Fix{(int64_t)lroundf(s.radio_temp * 10), 10, 1});
+  if (s.gain_reduced >= 0) w.put(",\"gain_reduced\":", Fix{(int64_t)s.gain_reduced, 100, 2});
   w.put(",\"checks\":[");                            // [sf,scans,busy,cut off,raise]
   for (int i = 0; i < s.n_checks; i++) {
     const Status::Cad& c = s.checks[i];

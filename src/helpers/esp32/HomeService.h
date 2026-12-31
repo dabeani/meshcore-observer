@@ -28,6 +28,8 @@ struct Status {
   int n_checks;
   double lat, lon;                           // 0,0 = not set
   float cpu_temp;                            // NAN = unknown
+  float radio_temp;                          // of the radio chip (ChipInsight.h); NAN = unknown
+  int32_t gain_reduced;                      // hundredths of a percent of the time the receiver had turned itself down; -1 = unknown
 };
 
 void begin(FILESYSTEM* fs, const uint8_t* pub_key);

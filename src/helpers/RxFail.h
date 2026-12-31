@@ -39,6 +39,8 @@ public:
   // driver clears it or the next packet ends, so several in a row count once: a lower bound.
   // Some of them are noise taken for a packet, not packets.
   void pollUnread(bool flag) { if (flag && !_flag) _unread++; _flag = flag; }
+  // The same from a radio that counts them itself (ChipInsight.h): every one, not a lower bound.
+  void addUnread(uint32_t n) { _unread += n; }
   uint32_t unread() const { return _unread; }
   uint32_t takeUnread() { const uint32_t n = _unread - _unread_taken; _unread_taken = _unread; return n; }
 

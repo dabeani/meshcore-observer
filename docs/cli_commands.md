@@ -809,7 +809,28 @@ Packets whose header could not be read are not in this list; see `get rx.unread`
 #### View how many packet starts could not be read (repeater with the Statistics tab)
 **Usage:** `get rx.unread`
 
-**Output:** `> at least 1234 packet starts could not be read`, since boot. The radio found the start of a packet but could not read its header: the signal was too weak or disturbed, it came from another LoRa network, or it was noise. Nothing else is known about them, also not their spreading factor. The radio's flag stays set until the next packet ends, so several in a row count once: the real number is higher.
+**Output:** `> at least 1234 packet starts could not be read`, since boot. The radio found the start of a packet but could not read its header: the signal was too weak or disturbed, it came from another LoRa network, or it was noise. Nothing else is known about them, also not their spreading factor. The radio's flag stays set until the next packet ends, so several in a row count once: the real number is higher. On an LR2021 the chip counts them itself, so there every one is counted.
+
+---
+
+#### View what the LR2021 radio chip reports about itself (LR2021 boards)
+**Usage:** `get chip`
+
+**Output:** `> LR2021 1.24, errors 0000, 25.5 C (24.8 to 27.1) 12 s ago, supply 2446 mV`: the chip's firmware version, its error flags (0000 = none), its temperature now and the lowest and highest since boot, and the supply voltage as the chip measures it. The chip refuses these measurements while it receives, so they are taken right after the node has sent something; a node that never sends shows `temperature not measured yet`.
+
+---
+
+#### Compare the LR2021's own reception counters with the firmware's (LR2021 boards)
+**Usage:** `get chip.rx`
+
+**Output:** `> chip: 188 packets, of these 40 with a wrong checksum; 241 headers not readable. Firmware: 130 good + 61 failed = 191`, since boot. The chip's "packets" are all receptions whose header it could read, on every spreading factor it listens on. The two sums differ by a few: the chip is asked every 5 seconds, and a few receptions the firmware counts as failed had no readable header for the chip.
+
+---
+
+#### View how often strong signals made the LR2021 turn its receiver down (LR2021 boards)
+**Usage:** `get chip.gain`
+
+**Output:** `> turned down 2.83 % of 3391 looks, lowest step 1 of 13; 13: 3295 8: 21 5: 37 1: 34`, since boot. The firmware looks ten times a second at the gain step the receiver is using; 13 is full gain. A lower step means a signal strong enough that the receiver protects itself, usually a sender very close by; weak packets arriving at that moment are lost. The numbers behind the semicolon say how often each step was seen.
 
 ---
 

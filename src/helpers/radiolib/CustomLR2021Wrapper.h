@@ -1,5 +1,6 @@
 #pragma once
 
+#include "helpers/ChipInsight.h"
 #include "CustomLR2021.h"
 #include "RadioLibWrappers.h"
 #include "helpers/CadGuard.h"
@@ -98,12 +99,14 @@ public:
 #ifdef WITH_STATISTICS
   uint8_t rxFlags() override {
     const uint32_t irq = ((CustomLR2021 *)_radio)->getIrqStatus();
-    return (irq & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID ? RX_HEADER : 0) | (irq & RADIOLIB_LR2021_IRQ_LORA_HDR_CRC_ERROR ? RX_HEADER_FAILED : 0);
+    // Once the chip's own counter is read (ChipInsight.h), header errors are no longer counted by polling the flag.
+    return (irq & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID ? RX_HEADER : 0) | (!chipCounters.reads && (irq & RADIOLIB_LR2021_IRQ_LORA_HDR_CRC_ERROR) ? RX_HEADER_FAILED : 0);
   }
   void failed(int err, int len) override {
     auto r = (CustomLR2021 *)_radio;
     uint8_t b[6] = {0};
     const uint8_t sf = r->readPacketStatus(b, sizeof(b)) == RADIOLIB_ERR_NONE ? detectorSF(b[5]) : 0;
+    rxTiming.exact(chipPayloadMicros());
     noteFail(r->failKind, sf, r->getBandwidthKhz(), len);
   }
 #endif
@@ -112,9 +115,67 @@ public:
     int len = RadioLibWrapper::recvRaw(bytes, sz);
     if (len > 0) _rxSF = readRxSF();   // at once: the chip keeps it for the latest packet only
 #ifdef WITH_STATISTICS
+    if (len > 0) rxTiming.exact(chipPayloadMicros());
     timed(len, _rxSF, ((CustomLR2021 *)_radio)->getBandwidthKhz());
 #endif
     return len;
+  }
+
+  // LOCAL ADDITION: what the chip knows by itself, see helpers/ChipInsight.h. Reads only.
+  ChipInsight::Counters chipCounters;
+  ChipInsight::Sense chipSense;
+  ChipInsight::Gain chipGain;
+  uint32_t chipStampsBad = 0;
+
+  void loop() override {
+    RadioLibWrapper::loop();
+    if (getRadioState() != 1 /* STATE_RX */) return;
+    auto r = (CustomLR2021 *)_radio;
+    const uint32_t ms = millis();
+    if (!_stampsSet) {     // slot 0: end of the header, slot 1: end of the packet
+      _stampsSet = r->setTimestampSource(0, RADIOLIB_LR2021_TIMESTAMP_SOURCE_HEADER) == RADIOLIB_ERR_NONE
+                && r->setTimestampSource(1, RADIOLIB_LR2021_TIMESTAMP_SOURCE_RX_DONE) == RADIOLIB_ERR_NONE;
+    }
+    if (chipGain.due(ms)) {
+      uint32_t reg = 0;
+      if (r->readRegMem32(0xF30154, &reg, 1) == RADIOLIB_ERR_NONE) chipGain.look(reg, ms); else chipGain.skip(ms);
+    }
+    if ((uint32_t)(ms - _countersAt) >= 5000) {
+      _countersAt = ms;
+      uint8_t b[8] = {0};
+      if (r->readRxCounters(b, sizeof(b)) == RADIOLIB_ERR_NONE) {
+        const uint32_t fresh = chipCounters.update(b);
+#ifdef WITH_STATISTICS
+        rxFail.addUnread(fresh);
+#endif
+      }
+    }
+  }
+  // The chip refuses these two while it receives: call in standby only.
+  void readChipSense() {
+    auto r = (CustomLR2021 *)_radio;
+    const uint32_t ms = millis();
+    if (!chipSense.due(ms)) return;
+    uint8_t t[2] = {0}; uint16_t mv = 0;
+    const bool ok = r->readTempRaw(t) == RADIOLIB_ERR_NONE && r->getVbat(13, &mv) == RADIOLIB_ERR_NONE;
+    chipSense.set(ok ? ChipInsight::tempTenths(t[0], t[1]) : ChipInsight::kNone, mv, ms);
+  }
+  // From the end of the header to the end of the packet that has just ended, in us; 0 = unknown.
+  uint32_t chipPayloadMicros() {
+    if (!_stampsSet) return 0;
+    auto r = (CustomLR2021 *)_radio;
+    uint32_t ago[2] = {0, 0}, asked[2];
+    bool ok = true;
+    for (int i = 0; i < 2; i++) { asked[i] = micros(); ok = r->getTimestampValue(i, &ago[i]) == RADIOLIB_ERR_NONE && ok; }
+    const uint32_t us = ok ? ChipInsight::payloadMicros(ago[0], ago[1], asked[0], asked[1]) : 0;
+    if (!us) chipStampsBad++;
+    return us;
+  }
+  void formatChip(char* out, size_t size) {
+    auto r = (CustomLR2021 *)_radio;
+    uint8_t major = 0, minor = 0; uint16_t errors = 0;
+    r->getVersion(&major, &minor); r->getErrors(&errors);
+    chipSense.format(out, size, major, minor, errors, millis());
   }
 
   // Reads the packet status once. The coding rate in byte 0 is wrong
@@ -308,6 +369,7 @@ public:
     _nextTxSF = 0;
     restoreMainSF();
     _radio->setPreambleLength(preambleLengthForSF(getSpreadingFactor())); // overcomes weird issues with small and big pkts
+    readChipSense();   // LOCAL ADDITION: the chip is in standby here
   }
 
   float getLastRSSI() const override { return ((CustomLR2021 *)_radio)->getRSSI(); }
@@ -340,5 +402,7 @@ public:
   uint8_t _nextTxSF = 0;   // SF for the next transmission only, 0 = main
   uint8_t _mainSF = 0;     // set while a transmission or a channel scan on another SF is running
   uint8_t _scanSF = 0;     // SF for the next channel scan, 0 = main
+  bool _stampsSet = false; // ChipInsight.h
+  uint32_t _countersAt = 0;
   CadGuard _cad;
 };

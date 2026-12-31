@@ -9,6 +9,7 @@
 #include "helpers/MultiSF.h"
 #include "helpers/CadGuard.h"
 #include "helpers/RxCheck.h"
+#include "helpers/ChipInsight.h"
 #include "helpers/RxTiming.h"
 #include "helpers/RxFail.h"
 #include "helpers/MultiSFMeshTables.h"
@@ -258,6 +259,73 @@ TEST(RxCheck, TellsWhatIsMissingOrTooMuch) {
   EXPECT_STREQ("; last: gain 13, -420 Hz", t + 91);
   r.good = r.cut = r.more = r.same = r.left = 4000000000u;
   r.format(t, 20, 13, true, -100000); EXPECT_LT(strlen(t), 20u);
+}
+
+TEST(RxCheck, CountsPacketsLongerThanTheChipsMemoryApart) {
+  RxCheck r;
+  EXPECT_TRUE(r.complete(228, 228)); EXPECT_TRUE(r.complete(240, 240)); EXPECT_FALSE(r.complete(228, 240));
+  EXPECT_EQ(1u, r.long_good); EXPECT_EQ(1u, r.long_cut);
+  char t[160]; r.format(t, sizeof(t), 0, false, 0);
+  EXPECT_NE(nullptr, strstr(t, "; over 228 B: 1 complete, 1 not"));
+}
+
+// Values as read from a Wio-LR2021 on 2026-12-31.
+TEST(ChipInsight, CountersGoOnAcrossThe16BitLimitAndTellNewHeaderErrors) {
+  ChipInsight::Counters c;
+  char t[160]; c.format(t, sizeof(t), 0, 0); EXPECT_STREQ("not read yet", t);
+  const uint8_t a[8] = {0x00, 0x39, 0x00, 0x0E, 0x00, 0x24, 0x00, 0x39};
+  EXPECT_EQ(36u, c.update(a));                    // what was there before the first look counts
+  const uint8_t b[8] = {0x00, 0x52, 0x00, 0x18, 0x00, 0x2A, 0x00, 0x52};
+  EXPECT_EQ(6u, c.update(b));
+  EXPECT_EQ(82u, c.packets); EXPECT_EQ(24u, c.crc); EXPECT_EQ(42u, c.header);
+  const uint8_t high[8] = {0xFF, 0xF0, 0x00, 0x18, 0xFF, 0xFE, 0, 0}, over[8] = {0x00, 0x05, 0x00, 0x19, 0x00, 0x03, 0, 0};
+  c.update(high);
+  EXPECT_EQ(5u, c.update(over));                  // 0xFFFE -> 0x0003
+  EXPECT_EQ(65536u + 5, c.packets); EXPECT_EQ(25u, c.crc); EXPECT_EQ(65536u + 3, c.header);
+  c.format(t, sizeof(t), 57, 25);
+  EXPECT_NE(nullptr, strstr(t, "Firmware: 57 good + 25 failed = 82"));
+  c.packets = c.crc = c.header = 4000000000u; c.format(t, 40, 4000000000u, 4000000000u); EXPECT_LT(strlen(t), 40u);
+}
+
+TEST(ChipInsight, PayloadTimeFromTheTwoTimestamps) {
+  // 28 bytes on SF8 with 4/5: 40 symbols of 4096 us = 163840 us; 26 bytes with 4/8: 56 symbols = 229376 us
+  EXPECT_EQ(163843u, ChipInsight::payloadMicros(5363244, 124105, 1000, 1120));
+  EXPECT_EQ(229376u, ChipInsight::payloadMicros(7463357, 127079, 4000000000u, 4000000118u));
+  EXPECT_EQ(163843u, ChipInsight::payloadMicros(5363244, 124105, 0xFFFFFFF0u, 0xFFFFFFF0u + 120));   // micros() wraps
+  EXPECT_EQ(0u, ChipInsight::payloadMicros(124105, 5363244, 0, 120));     // the header's end newer than the packet's: not this packet
+  EXPECT_EQ(0u, ChipInsight::payloadMicros(100, 100, 0, 120));
+  EXPECT_EQ(0u, ChipInsight::payloadMicros(4000000000u, 100, 0, 120));    // two minutes: an old header
+}
+
+TEST(ChipInsight, ExactTimeGivesTheCodingRateWithoutPolling) {
+  RxTiming t;
+  EXPECT_EQ(0, t.done(5000000, 8, 62.5f, 28, -100));       // nothing polled, nothing exact: unclear
+  t.exact(163843); EXPECT_EQ(5, t.done(6000000, 8, 62.5f, 28, -100));
+  t.exact(229377); EXPECT_EQ(8, t.done(7000000, 8, 62.5f, 26, -100));
+  t.exact(409600); EXPECT_EQ(5, t.done(8000000, 7, 62.5f, 136, -100));
+  EXPECT_EQ(0, t.done(9000000, 7, 62.5f, 136, -100));      // used once only
+  EXPECT_EQ(1u, t.seen[3][0]); EXPECT_EQ(1u, t.seen[3][3]); EXPECT_EQ(1u, t.seen[2][0]); EXPECT_EQ(1u, t.unclear[3]); EXPECT_EQ(1u, t.unclear[2]);
+  t.exact(300000); EXPECT_EQ(0, t.done(9500000, 8, 62.5f, 28, -100));   // between two rates: not this packet's header
+}
+
+TEST(ChipInsight, TemperatureAndGain) {
+  // 0.7295 V is 25 degrees; 1.7 mV less per degree more
+  auto raw = [](double volt) { const unsigned v = (unsigned)(volt / 1.35 * 8192 + 0.5); return ChipInsight::tempTenths((uint8_t)(v >> 8), (uint8_t)v); };
+  EXPECT_NEAR(250, raw(0.7295), 2); EXPECT_NEAR(350, raw(0.7125), 2); EXPECT_NEAR(-100, raw(0.7890), 2);
+  EXPECT_EQ(255, ChipInsight::tempTenths(0x11, 0x45));          // as read from the chip in a room
+  EXPECT_EQ(ChipInsight::kNone, ChipInsight::tempTenths(0, 0)); EXPECT_EQ(ChipInsight::kNone, ChipInsight::tempTenths(0xFF, 0xFF));
+  ChipInsight::Sense s; char t[160];
+  EXPECT_TRUE(s.due(0)); s.format(t, sizeof(t), 1, 24, 0, 0); EXPECT_NE(nullptr, strstr(t, "not measured yet"));
+  s.set(ChipInsight::kNone, 0, 1000); EXPECT_EQ(1u, s.refused); EXPECT_EQ(0u, s.reads);
+  s.set(312, 3290, 2000); s.set(-25, 3280, 40000); s.set(330, 3300, 80000);
+  EXPECT_FALSE(s.due(100000)); EXPECT_TRUE(s.due(110000));
+  s.format(t, sizeof(t), 1, 24, 0x0040, 90000);
+  EXPECT_STREQ("LR2021 1.24, errors 0040, 33.0 C (-2.5 to 33.0) 10 s ago, supply 3300 mV", t);
+  ChipInsight::Gain g; g.format(t, sizeof(t)); EXPECT_STREQ("not looked yet", t);
+  EXPECT_TRUE(g.due(100)); g.look(0x68D00A10, 100); EXPECT_FALSE(g.due(150)); EXPECT_TRUE(g.due(200));
+  g.look(0x68D00A10, 200); g.look(0x68D00A10, 300); g.look(0x68500A10, 400); g.look(0x68000A10, 500);   // step 0 is no step
+  EXPECT_EQ(4u, g.looks); EXPECT_EQ(5, g.lowest); EXPECT_EQ(2500u, g.reduced());
+  g.format(t, sizeof(t)); EXPECT_STREQ("turned down 25.00 % of 4 looks, lowest step 5 of 13; 13: 3 5: 1", t);
 }
 
 // A packet of len bytes sent with cr: header seen at a poll, then the end.

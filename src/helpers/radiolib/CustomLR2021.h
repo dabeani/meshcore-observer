@@ -113,6 +113,12 @@ class CustomLR2021 : public LR2021 {
     RxCheck rxCheck;
     RxFail::Kind failKind = RxFail::DAMAGED;    // of the last packet, if readData() returned an error
     int16_t readPacketStatus(uint8_t* b, size_t n) { return SPIcommand(RADIOLIB_LR2021_CMD_GET_LORA_PACKET_STATUS, false, b, n); }
+    // LOCAL ADDITION: see helpers/ChipInsight.h
+    int16_t readRxCounters(uint8_t* b, size_t n) { return SPIcommand(RADIOLIB_LR2021_CMD_GET_LORA_RX_STATS, false, b, n); }
+    int16_t readTempRaw(uint8_t b[2]) {   // sensor on the chip, raw, 13 bits
+      uint8_t req[] = { (uint8_t)(RADIOLIB_LR2021_TEMP_SOURCE_VBE | RADIOLIB_LR2021_TEMP_FORMAT_RAW | (13 - RADIOLIB_LR2021_MEAS_RESOLUTION_OFFSET)) };
+      return SPIcommand(RADIOLIB_LR2021_CMD_GET_TEMP, false, b, 2, req, sizeof(req));
+    }
     void emptyRxFifo() {
       uint16_t held = 0;
       if (getRxFifoLevel(&held) == RADIOLIB_ERR_NONE) rxCheck.started(held);

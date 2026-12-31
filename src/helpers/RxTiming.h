@@ -33,6 +33,10 @@ public:
     _polled = now;
   }
 
+  // From a radio that measures it itself (ChipInsight.h): us from the end of the header to the end of
+  // the packet that has just ended; 0 = unknown. Then the next measure() needs no polling.
+  void exact(uint32_t payload_us) { _exact = payload_us; }
+
   // The packet has ended: its coding rate in tenths, 50 = 4/5. 0 = the header's end is not known well enough.
   uint8_t measure(uint32_t end, uint8_t sf, float bw, int len) {
     const bool header = _header;
@@ -41,8 +45,10 @@ public:
     uint8_t tenths = 0;
     // n symbols in us: what one step of the coding rate adds
     const uint32_t step = (MultiSF::airtimeMs(sf, bw, 8, 16, len) - MultiSF::airtimeMs(sf, bw, 5, 16, len)) * 1000UL / 3;
-    if (header && step && _to - _from <= step / 3) {
-      const uint32_t took = end - (_from + (_to - _from) / 2);
+    const uint32_t exact = _exact;
+    _exact = 0;
+    if (step && (exact || (header && _to - _from <= step / 3))) {
+      const uint32_t took = exact ? exact : end - (_from + (_to - _from) / 2);
       const uint32_t t = (uint32_t)((uint64_t)took * 10 / step);
       if (t < 200) tenths = (uint8_t)t;
     }
@@ -98,7 +104,7 @@ public:
 
 private:
   static const uint32_t kLast = 8;
-  uint32_t _polled = 0, _from = 0, _to = 0, _n = 0;
+  uint32_t _polled = 0, _from = 0, _to = 0, _n = 0, _exact = 0;
   bool _header = false;
   uint8_t _rate = 0;
   Last _last[kLast] = {};

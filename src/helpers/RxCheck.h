@@ -24,9 +24,15 @@
 // Pure logic without radio access, host-tested in test/test_multi_sf.
 struct RxCheck {
   uint32_t good = 0, cut = 0, more = 0, same = 0, left = 0;
+  // The memory holds 228 bytes (registers 0xF30028 and 0xF30030 read 0x6140 and 0xE4 on a
+  // Wio-LR2021, as github.com/SAMS0N1TE/lr2021-sdr docs/extended-fifo.md says). Longer
+  // packets are counted apart, to see whether they arrive at all.
+  static const uint16_t kMemory = 228;
+  uint32_t long_good = 0, long_cut = 0;
 
   // Before a packet is read: false = drop it. held: bytes in the memory.
   bool complete(uint16_t held, uint16_t len) {
+    if (len > kMemory) (held < len ? long_cut : long_good)++;
     if (held < len) { cut++; return false; }
     if (held > len) more++;                    // the next packet is already arriving
     else good++;
@@ -41,6 +47,7 @@ struct RxCheck {
   void format(char* out, size_t size, uint8_t gain, bool has_freq, int32_t freq_hz) const {
     int n = snprintf(out, size, "%lu complete, %lu without all data, %lu with more behind, %lu of one byte only, %lu leftovers removed",
                      (unsigned long)good, (unsigned long)cut, (unsigned long)more, (unsigned long)same, (unsigned long)left);
+    if (n > 0 && (size_t)n < size && long_good + long_cut) n += snprintf(out + n, size - n, "; over %u B: %lu complete, %lu not", kMemory, (unsigned long)long_good, (unsigned long)long_cut);
     if (n > 0 && (size_t)n < size && gain) n += snprintf(out + n, size - n, "; last: gain %u", gain);
     if (n > 0 && (size_t)n < size && has_freq) snprintf(out + n, size - n, ", %+ld Hz", (long)freq_hz);
   }

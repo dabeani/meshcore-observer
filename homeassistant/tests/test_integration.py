@@ -73,6 +73,7 @@ async def test_sensors(hass, entry):
     assert state(hass, "binary_sensor", "on_battery").state == "on"
     assert float(state(hass, "sensor", "battery_left").state) == pytest.approx((33000 - 7500) / 3600, abs=.01)
     assert state(hass, "sensor", "watchdog").state == "2" and state(hass, "sensor", "rejected").state == "12"
+    assert state(hass, "sensor", "radio_temp").state == "31.4" and state(hass, "sensor", "gain_reduced").state == "2.83"
     full, noise = state(hass, "binary_sensor", "channel_full"), state(hass, "binary_sensor", "noise_high")
     assert full.attributes["limit"] == 50 and full.state == ("on" if full.attributes["value"] >= 50 else "off")
     assert noise.attributes["limit"] == -100 and noise.state == ("on" if noise.attributes["value"] >= -100 else "off")

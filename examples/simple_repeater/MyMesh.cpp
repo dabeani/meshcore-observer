@@ -1985,6 +1985,11 @@ void MyMesh::homeSnapshot() {
 #endif
   s.lat = _prefs.node_lat; s.lon = _prefs.node_lon;
   s.cpu_temp = board.getMCUTemperature();
+  s.radio_temp = NAN; s.gain_reduced = -1;
+#ifdef WITH_MULTI_SF   // the LR2021 tells more about itself, see helpers/ChipInsight.h
+  if (radio_driver.chipSense.reads) s.radio_temp = radio_driver.chipSense.temp / 10.0f;
+  if (radio_driver.chipGain.looks) s.gain_reduced = (int32_t)radio_driver.chipGain.reduced();
+#endif
   char stats[1024];
   stats[0] = 0;
   buildStatsJson(stats, sizeof(stats));
@@ -2044,6 +2049,21 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   if (strcmp(command, "get cad.stats") == 0) {   // see helpers/CadGuard.h
     strcpy(reply, "> ");
     radio_driver.cadGuard().format(reply + 2, 140);
+    return;
+  }
+  if (strcmp(command, "get chip") == 0) {        // see helpers/ChipInsight.h
+    strcpy(reply, "> ");
+    radio_driver.formatChip(reply + 2, 150);
+    return;
+  }
+  if (strcmp(command, "get chip.rx") == 0) {     // the chip's own counters next to the firmware's
+    strcpy(reply, "> ");
+    radio_driver.chipCounters.format(reply + 2, 150, radio_driver.getPacketsRecv(), radio_driver.getPacketsRecvErrors());
+    return;
+  }
+  if (strcmp(command, "get chip.gain") == 0) {   // how often the receiver had turned itself down
+    strcpy(reply, "> ");
+    radio_driver.chipGain.format(reply + 2, 150);
     return;
   }
   if (strcmp(command, "get rx.stats") == 0) {    // see helpers/RxCheck.h
