@@ -44,6 +44,26 @@ struct RxCheck {
     for (int i = 1; i < len; i++) if (p[i] != p[0]) return;
     same++;
   }
+  // Did the driver throw good packets away itself? CustomLR2021::isReceiving() used to clear
+  // the chip's "header valid" flag together with a header error. If a packet's header had
+  // just been read, the packet later counted as "rejected" although the chip found no fault
+  // (22 of 22 in 25 minutes on 2026-12-31). Since then the flag is kept in that case; the
+  // counters stay to show it: "rejected for the missing flag" should stay near zero.
+  // Shown by `get rx.wipe`.
+  uint32_t wipes = 0, wiped_header = 0;          // header errors cleared; of these while a header was valid
+  uint32_t rej = 0, rej_after_wipe = 0;          // rejected for the missing flag; of these after such a moment
+  uint32_t rej_all = 0;                          // all rejected, also those sent without a checksum
+  uint32_t empty_after_wipe = 0;
+  void wipe(bool header_valid) { wipes++; if (header_valid) { wiped_header++; _wiped = true; } }
+  void rejected() { rej++; if (_wiped) rej_after_wipe++; }
+  void emptied() { if (_wiped) empty_after_wipe++; }
+  void ended() { _wiped = false; }               // the packet was fetched, or receiving started anew
+  void formatWipe(char* out, size_t size) const {
+    snprintf(out, size, "header errors cleared %lu times, %lu while a header was valid (kept); rejected %lu, of these %lu for a missing flag, %lu after such a moment; empty after one %lu",
+             (unsigned long)wipes, (unsigned long)wiped_header, (unsigned long)rej_all, (unsigned long)rej, (unsigned long)rej_after_wipe, (unsigned long)empty_after_wipe);
+  }
+  bool _wiped = false;
+
   void format(char* out, size_t size, uint8_t gain, bool has_freq, int32_t freq_hz) const {
     int n = snprintf(out, size, "%lu complete, %lu without all data, %lu with more behind, %lu of one byte only, %lu leftovers removed",
                      (unsigned long)good, (unsigned long)cut, (unsigned long)more, (unsigned long)same, (unsigned long)left);

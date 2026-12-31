@@ -827,6 +827,20 @@ Packets whose header could not be read are not in this list; see `get rx.unread`
 
 ---
 
+#### Check that the driver does not drop good packets (LR2021 boards)
+**Usage:** `get rx.wipe`
+
+**Output:** `> header errors cleared 304 times, 54 while a header was valid (kept); rejected 0, of these 0 for a missing flag, 0 after such a moment; empty after one 1`, since boot. A header error is often left over from noise that looked like the start of a packet. Until 2026-12-31 the driver cleared the "header valid" flag of a packet that was arriving together with it, and that packet was later dropped as "rejected". The flag is kept now; "rejected ... for a missing flag" should stay at or near zero.
+
+---
+
+#### View the latest receptions the LR2021 ended without data (LR2021 boards)
+**Usage:** `get rx.empty`
+
+**Output:** `> 33: SF7 38B snr -8 16ms -10293Hz g13, SF7 40B ...`: how many since boot, then up to six, newest first, with spreading factor, length from the header, SNR, the time from the end of the header to the end the chip reported, the frequency error the chip estimated, and the gain step. These are weak packets (SNR around -8 dB) on the main spreading factor: the chip reads the header and gives up about 7 symbols later. The frequency errors are spread over the whole range the chip can report, which suggests it had not locked onto the signal properly.
+
+---
+
 #### View how often strong signals made the LR2021 turn its receiver down (LR2021 boards)
 **Usage:** `get chip.gain`
 

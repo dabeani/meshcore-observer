@@ -269,6 +269,20 @@ TEST(RxCheck, CountsPacketsLongerThanTheChipsMemoryApart) {
   EXPECT_NE(nullptr, strstr(t, "; over 228 B: 1 complete, 1 not"));
 }
 
+TEST(RxCheck, TellsRejectedPacketsThatFollowTheDriversOwnClearing) {
+  RxCheck r;
+  r.wipe(false); r.rejected(); r.ended();          // a stale header error, cleared before any header: not the cause
+  r.wipe(true); r.rejected(); r.ended();           // cleared while a header was valid, then rejected
+  r.rejected(); r.ended();                         // rejected without a clearing before
+  r.wipe(true); r.ended(); r.rejected();           // the clearing belonged to the packet before
+  r.wipe(true); r.emptied(); r.ended();
+  r.rej_all = 5;
+  EXPECT_EQ(4u, r.wipes); EXPECT_EQ(3u, r.wiped_header); EXPECT_EQ(4u, r.rej); EXPECT_EQ(1u, r.rej_after_wipe); EXPECT_EQ(1u, r.empty_after_wipe);
+  char t[160]; r.formatWipe(t, sizeof(t));
+  EXPECT_STREQ("header errors cleared 4 times, 3 while a header was valid (kept); rejected 5, of these 4 for a missing flag, 1 after such a moment; empty after one 1", t);
+  r.wipes = r.wiped_header = r.rej = r.rej_all = r.rej_after_wipe = r.empty_after_wipe = 4000000000u; r.formatWipe(t, 156); EXPECT_LT(strlen(t), 156u);
+}
+
 // Values as read from a Wio-LR2021 on 2026-12-31.
 TEST(ChipInsight, CountersGoOnAcrossThe16BitLimitAndTellNewHeaderErrors) {
   ChipInsight::Counters c;

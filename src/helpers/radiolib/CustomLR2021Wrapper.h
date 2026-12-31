@@ -104,9 +104,16 @@ public:
   }
   void failed(int err, int len) override {
     auto r = (CustomLR2021 *)_radio;
-    uint8_t b[6] = {0};
+    uint8_t b[10] = {0};
     const uint8_t sf = r->readPacketStatus(b, sizeof(b)) == RADIOLIB_ERR_NONE ? detectorSF(b[5]) : 0;
-    rxTiming.exact(chipPayloadMicros());
+    const uint32_t us = chipPayloadMicros();
+    rxTiming.exact(us);
+    if (r->failKind == RxFail::REJECTED) r->rxCheck.rej_all++;
+    if (r->failKind == RxFail::EMPTY) {         // kept for `get rx.empty`: what do they have in common?
+      Empty& e = _empties[_nEmpties++ % 6];
+      e.len = (uint16_t)len; e.sf = sf; e.gain = b[9]; e.snr4 = (int8_t)b[2]; e.ms_after_header = (uint16_t)(us / 1000 > 65535 ? 65535 : us / 1000);
+      e.freq_hz = (int32_t)((uint32_t)b[6] << 24 | (uint32_t)b[7] << 16 | (uint32_t)b[8] << 8) >> 8;
+    }
     noteFail(r->failKind, sf, r->getBandwidthKhz(), len);
   }
 #endif
@@ -171,6 +178,16 @@ public:
     if (!us) chipStampsBad++;
     return us;
   }
+  struct Empty { uint16_t len, ms_after_header; int32_t freq_hz; int8_t snr4; uint8_t sf, gain; };
+  Empty _empties[6] = {}; uint32_t _nEmpties = 0;
+  // The latest receptions the chip ended without data, newest first: length, SNR, ms from the header's end to the reported end, frequency error, gain step.
+  void formatEmpties(char* out, size_t size) const {
+    size_t n = (size_t)snprintf(out, size, "%lu", (unsigned long)_nEmpties);
+    for (uint32_t i = 0; i < 6 && i < _nEmpties && n < size; i++) {
+      const Empty& e = _empties[(_nEmpties - 1 - i) % 6];
+      n += snprintf(out + n, size - n, "%s SF%u %uB snr %d %ums %+ldHz g%u", i ? "," : ":", e.sf, e.len, e.snr4 / 4, e.ms_after_header, (long)e.freq_hz, e.gain);
+    }
+  }
   void formatChip(char* out, size_t size) {
     auto r = (CustomLR2021 *)_radio;
     uint8_t major = 0, minor = 0; uint16_t errors = 0;
@@ -204,6 +221,7 @@ public:
   }
   uint8_t getLastRxGain() const { return _rxGain; }                 // 1 (strong signals) to 13 (full gain), 0 = unknown
   bool getLastRxFreqError(int32_t& hz) const { hz = _rxFreqHz; return _rxFreqKnown; }
+  void formatRxWipe(char* out, size_t size) const { ((CustomLR2021 *)_radio)->rxCheck.formatWipe(out, size); }
   void formatRxStats(char* out, size_t size) const { ((CustomLR2021 *)_radio)->rxCheck.format(out, size, _rxGain, _rxFreqKnown, _rxFreqHz); }
 
   // Send the next packet on another SF, once. 0 = the main SF.

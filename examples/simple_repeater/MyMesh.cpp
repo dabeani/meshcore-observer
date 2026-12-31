@@ -2061,6 +2061,16 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     radio_driver.chipCounters.format(reply + 2, 150, radio_driver.getPacketsRecv(), radio_driver.getPacketsRecvErrors());
     return;
   }
+  if (strcmp(command, "get rx.wipe") == 0) {     // does the driver drop good packets itself? See helpers/RxCheck.h
+    strcpy(reply, "> ");
+    radio_driver.formatRxWipe(reply + 2, 156);
+    return;
+  }
+  if (strcmp(command, "get rx.empty") == 0) {    // the latest receptions the chip ended without data
+    strcpy(reply, "> ");
+    radio_driver.formatEmpties(reply + 2, 156);
+    return;
+  }
   if (strcmp(command, "get chip.gain") == 0) {   // how often the receiver had turned itself down
     strcpy(reply, "> ");
     radio_driver.chipGain.format(reply + 2, 150);

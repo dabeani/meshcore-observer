@@ -131,21 +131,26 @@ class CustomLR2021 : public LR2021 {
       failKind = RxFail::REJECTED;
       if (!(irq & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID) || (irq & RADIOLIB_LR2021_IRQ_CRC_ERROR)) {
         if (irq & RADIOLIB_LR2021_IRQ_CRC_ERROR) failKind = RxFail::DAMAGED;
-        else if (getRxFifoLevel(&held) == RADIOLIB_ERR_NONE && held < length) failKind = RxFail::EMPTY;
+        else if (getRxFifoLevel(&held) == RADIOLIB_ERR_NONE && held < length) { failKind = RxFail::EMPTY; rxCheck.emptied(); }
+        else rxCheck.rejected();
+        rxCheck.ended();
         return LR2021::readData(data, len);     // reports the error itself
       }
       if (getRxFifoLevel(&held) == RADIOLIB_ERR_NONE && !rxCheck.complete(held, length)) {
         clearRxFifo();
         clearIrqState(RADIOLIB_LR2021_IRQ_ALL);
         failKind = RxFail::EMPTY;
+        rxCheck.emptied(); rxCheck.ended();
         return RADIOLIB_ERR_LORA_HEADER_DAMAGED;
       }
+      rxCheck.ended();
       int16_t status = LR2021::readData(data, len);
       if (status == RADIOLIB_ERR_NONE) rxCheck.content(data, len < length ? len : length);
       return status;
     }
 
     int16_t startReceive() override {
+      rxCheck.ended();
       emptyRxFifo();
       // include the PREAMBLE_DETECTED irq bit in reported flags
       return LR2021::startReceive(RADIOLIB_LR2021_RX_TIMEOUT_INF, RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED), RADIOLIB_IRQ_RX_DEFAULT_MASK, 0);
@@ -158,10 +163,21 @@ class CustomLR2021 : public LR2021 {
       bool hdrErr   = irq & RADIOLIB_LR2021_IRQ_LORA_HDR_CRC_ERROR; // bit 9
       uint32_t now  = millis();
       if (hdrErr) {
-        clearIrqFlags(RADIOLIB_LR2021_IRQ_PREAMBLE_DETECTED | RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID | RADIOLIB_LR2021_IRQ_LORA_HDR_CRC_ERROR);
-        _activityAt = 0;
-        _headerSeen = false;
-        return false;
+        // LOCAL ADDITION (same direction as upstream's draft PR #3512): a header error is often
+        // left over from an earlier false start (about 34 a minute at a busy site). If a
+        // packet's header has been read since, its "header valid" flag must stay: without it
+        // readData() drops the packet although the chip found no fault. Measured on a
+        // Wio-LR2021 on 2026-12-31: 22 of 22 "rejected" receptions in 25 minutes followed
+        // such a clearing, about 2.5 % of the good ones. See RxCheck.h, `get rx.wipe`.
+        rxCheck.wipe(header);
+        if (header) {
+          clearIrqFlags(RADIOLIB_LR2021_IRQ_LORA_HDR_CRC_ERROR);
+        } else {
+          clearIrqFlags(RADIOLIB_LR2021_IRQ_PREAMBLE_DETECTED | RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID | RADIOLIB_LR2021_IRQ_LORA_HDR_CRC_ERROR);
+          _activityAt = 0;
+          _headerSeen = false;
+          return false;
+        }
       }
       if (!header && _headerSeen) {
         // something cleared the header flag, reset our state.
