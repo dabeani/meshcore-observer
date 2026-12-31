@@ -134,4 +134,48 @@ private:
   uint32_t _at = 0;
 };
 
+// The radio's crystal against the processor's clock. The chip tells how many steps of 1/32 us have
+// passed since an event (here: the end of its last transmission). Two looks at the same event, some
+// seconds apart, give the chip's time for a stretch the processor has timed as well.
+// Result in ppb: positive = the radio's crystal runs faster than the processor's clock.
+struct Clock {
+  static const uint32_t kEveryMs = 10000, kMaxUs = 120000000, kSlowReadUs = 1000;
+  uint64_t ticks = 0, micros = 0;                 // summed over all stretches that counted
+  uint32_t stretches = 0, dropped = 0;
+  int32_t low = INT32_MAX, high = INT32_MIN;      // slowest and fastest single stretch, ppb
+
+  bool due(uint32_t ms) const { return (uint32_t)(ms - _at_ms) >= kEveryMs; }
+  // ago: the chip's answer; asked_us: micros() just before asking; took_us: how long asking took
+  void look(uint32_t ago, uint32_t asked_us, uint32_t took_us, uint32_t ms) {
+    _at_ms = ms;
+    const bool usable = took_us <= kSlowReadUs && ago != 0;
+    if (usable && _have && ago > _ago) {          // the same event, no new transmission in between
+      const uint32_t dt = asked_us - _asked, dticks = ago - _ago;
+      if (dt >= 1000000 && dt <= kMaxUs) {
+        const int64_t ppb = ((int64_t)dticks - (int64_t)dt * 32) * 1000000000LL / ((int64_t)dt * 32);
+        if (ppb > -200000 && ppb < 200000) {      // 200 ppm: no crystal is that far off, a look went wrong
+          ticks += dticks; micros += dt; stretches++;
+          if (ppb < low) low = (int32_t)ppb;
+          if (ppb > high) high = (int32_t)ppb;
+        } else dropped++;
+      }
+    } else if (!usable) dropped++;
+    _have = usable; _ago = ago; _asked = asked_us;
+  }
+  bool known() const { return micros >= 60000000ULL; }
+  int32_t ppb() const { return micros ? (int32_t)(((int64_t)ticks - (int64_t)micros * 32) * 1000000000LL / ((int64_t)micros * 32)) : 0; }
+  void format(char* out, size_t size) const {
+    if (!known()) { snprintf(out, size, "not measured yet (%lu stretches)", (unsigned long)stretches); return; }
+    const int32_t v = ppb();
+    snprintf(out, size, "radio crystal %s%ld.%02ld ppm against the processor clock, %lu stretches over %lu s (single ones %ld to %ld ppb), %lu looks dropped",
+             v < 0 ? "-" : "+", (long)((v < 0 ? -v : v) / 1000), (long)((v < 0 ? -v : v) % 1000 / 10), (unsigned long)stretches,
+             (unsigned long)(micros / 1000000), (long)low, (long)high, (unsigned long)dropped);
+  }
+
+private:
+  uint32_t _ago = 0, _asked = 0, _at_ms = 0;
+  bool _have = false;
+};
+
+
 }  // namespace ChipInsight

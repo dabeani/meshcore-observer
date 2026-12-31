@@ -10,6 +10,8 @@
 #include "helpers/CadGuard.h"
 #include "helpers/RxCheck.h"
 #include "helpers/ChipInsight.h"
+#include "helpers/ClockRef.h"
+ClockRef clockRef;
 #include "helpers/RxTiming.h"
 #include "helpers/RxFail.h"
 #include "helpers/MultiSFMeshTables.h"
@@ -299,6 +301,70 @@ TEST(ChipInsight, CountersGoOnAcrossThe16BitLimitAndTellNewHeaderErrors) {
   c.format(t, sizeof(t), 57, 25);
   EXPECT_NE(nullptr, strstr(t, "Firmware: 57 good + 25 failed = 82"));
   c.packets = c.crc = c.header = 4000000000u; c.format(t, 40, 4000000000u, 4000000000u); EXPECT_LT(strlen(t), 40u);
+}
+
+TEST(ChipInsight, ClockComparesTheRadioCrystalWithTheProcessorOverManyStretches) {
+  ChipInsight::Clock c;
+  EXPECT_FALSE(c.known());
+  // the radio runs 2 ppm fast: in 10 s it counts 320,000,640 steps where 320,000,000 are due
+  uint32_t ago = 1000, us = 5000, ms = 0;
+  for (int i = 0; i < 8; i++) { c.look(ago, us, 200, ms); ago += 320000640u; us += 10000000u; ms += 10000; }
+  EXPECT_TRUE(c.known());
+  EXPECT_EQ(7u, c.stretches);
+  EXPECT_EQ(2000, c.ppb());
+  // a new transmission in between (the count starts again): that stretch does not count, the next does
+  c.look(500, us, 200, ms); us += 10000000u;
+  EXPECT_EQ(7u, c.stretches);
+  c.look(500 + 320000640u, us, 200, ms);
+  EXPECT_EQ(8u, c.stretches);
+  // a slow look and an impossible value are dropped
+  c.look(999, us + 10000000u, 5000, ms);
+  c.look(5, us + 30000000u, 200, ms);
+  c.look(5 + 400000000u, us + 40000000u, 200, ms);       // 25 % fast: a look went wrong
+  EXPECT_EQ(8u, c.stretches);
+  EXPECT_EQ(2u, c.dropped);
+  EXPECT_EQ(2000, c.ppb());
+  // days of summing must not overflow: 20 ppm slow over 30 days
+  ChipInsight::Clock d;
+  d.micros = 2592000000000ULL; d.ticks = d.micros * 32 - d.micros * 32 / 50000;
+  EXPECT_EQ(-20000, d.ppb());
+}
+
+TEST(ClockRef, RateOfTheProcessorClockFromHourlyTimeAnswers) {
+  ClockRef c;
+  EXPECT_FALSE(c.rate().known);
+  // the processor runs 10 ppm fast: per hour of its own time the server has moved 36 ms less
+  const uint32_t s0 = 1798700000u;
+  for (int h = 0; h <= 12; h++) {
+    const int64_t local = 5000000LL + (int64_t)h * 3600000000LL;
+    const int64_t server_us = (int64_t)h * 3600000000LL - (int64_t)h * 36000 + 250000 + (h % 2 ? 4000 : -4000);   // +-4 ms of network
+    const uint32_t frac = (uint32_t)(((uint64_t)(server_us % 1000000) << 32) / 1000000);
+    c.note(s0 + (uint32_t)(server_us / 1000000), frac, local - 15000, local + 15000);
+  }
+  const ClockRef::Rate r = c.rate();
+  EXPECT_TRUE(r.known);
+  EXPECT_EQ(13u, r.pairs);
+  EXPECT_EQ(12u * 3600u, r.span_s);
+  EXPECT_NEAR(10000, r.ppb, 150);
+  EXPECT_NEAR(463, (int)r.coarse_ppb, 2);
+  // a slow answer is not used
+  c.note(s0 + 99999, 0, 0, 400000);
+  EXPECT_EQ(13u, c.rate().pairs);
+  EXPECT_EQ(1u, c.rate().slow);
+  // radio 3.3 ppm fast against the processor, processor 10 ppm fast: 13.3 ppm, 11.56 kHz at 869.618 MHz
+  char out[150];
+  c.format(out, sizeof(out), true, 3300, 869618000u);
+  EXPECT_NE(nullptr, strstr(out, "radio +115")) << out;
+  EXPECT_EQ(nullptr, strstr(out, "too early")) << out;
+  ClockRef early;
+  early.note(s0, 0, 0, 20000); early.note(s0 + 3600, 0, 3600000000LL, 3600020000LL);
+  EXPECT_FALSE(early.rate().known);
+  early.format(out, sizeof(out), true, 0, 869618000u);
+  EXPECT_NE(nullptr, strstr(out, "too early")) << out;
+  ClockRef fresh;
+  fresh.note(s0, 0, 0, 20000); fresh.note(s0 + 2, 0, 2000000, 2020000);
+  fresh.format(out, sizeof(out), true, 3300, 869618000u);
+  EXPECT_NE(nullptr, strstr(out, "not measured yet (2 time answers over 0 min, radio/cpu +3300 ppb)")) << out;
 }
 
 TEST(ChipInsight, PayloadTimeFromTheTwoTimestamps) {

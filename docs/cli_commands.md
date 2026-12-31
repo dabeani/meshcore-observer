@@ -827,6 +827,13 @@ Packets whose header could not be read are not in this list; see `get rx.unread`
 
 ---
 
+#### How far the node's own radio frequency is off (LR2021 boards)
+**Usage:** `get chip.clock`
+
+**Output:** `> radio +1450 Hz off (+1667 ppb: radio/cpu +3290, cpu/net -1623), about +-460 ppb, 13 answers over 720 min, 0 slow`. The radio's crystal sets the frequency the node sends and listens on. It is compared with the processor's clock (through the chip's own time counter, every 10 seconds), and the processor's clock with network time (the hourly time answer the MQTT observer fetches anyway). Both together tell how far the radio is off. `too early:` in front means fewer than 6 hours of time answers: the number is still coarse. Without network time the reply is only the first half: `> radio crystal +3.29 ppm against the processor clock, …`. Reads only; nothing is corrected.
+
+---
+
 #### Check that the driver does not drop good packets (LR2021 boards)
 **Usage:** `get rx.wipe`
 

@@ -160,6 +160,11 @@ void setRadio(uint32_t forced, const RxTiming& t, const uint32_t* rejected) {
   s_c->forced = forced; s_c->timing = t;
   if (rejected) memcpy(s_c->rejected, rejected, sizeof(s_c->rejected));
 }
+void setChipTemp(int16_t now10, int16_t low10, int16_t high10) {
+  if (!s_c) return;
+  Lock lock;
+  s_c->chip_temp[0] = now10; s_c->chip_temp[1] = low10; s_c->chip_temp[2] = high10;
+}
 void onDecision(uint32_t now, Decision why, uint8_t sf) { if (s_c) { Lock lock; s_c->onDecision(now, why, sf); } }
 
 void onAdvert(uint32_t now, const mesh::Packet* pkt, const mesh::Identity& id,

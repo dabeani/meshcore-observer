@@ -3,6 +3,8 @@
 #include "../WifiPowerSavePolicy.h"
 #include "../MQTTConnectionPolicy.h"
 #include "../NtpValidation.h"
+#include "../ClockRef.h"   // LOCAL ADDITION
+ClockRef clockRef;
 #include "../MQTTMessageBuilder.h"
 #include "../ObserverSelfHealRtc.h"
 #include "../MQTTNeighborsPolicy.h"
@@ -5122,6 +5124,9 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
     if (why) *why = "send failed";
     return false;
   }
+  #ifdef ESP_PLATFORM
+  const int64_t clock_ref_sent = esp_timer_get_time();   // LOCAL ADDITION, see helpers/ClockRef.h
+  #endif
 
   bool accepted = false;
   const unsigned long started = millis();
@@ -5143,6 +5148,9 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
         min_epoch, kNtpMaxValidEpoch);
     if (r.reject == NtpValidation::kAccepted) {
       if (epoch_out) *epoch_out = r.epoch;
+      #ifdef ESP_PLATFORM
+      clockRef.note(r.epoch, NtpValidation::readU32(reply + 44), clock_ref_sent, esp_timer_get_time());   // LOCAL ADDITION
+      #endif
       const uint32_t stamp = (uint32_t)millis();
       _ntp_reply_ms.store(stamp ? stamp : 1, std::memory_order_relaxed);
       if (why) *why = "ok";

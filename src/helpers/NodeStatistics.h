@@ -590,6 +590,7 @@ public:
   }
   // Since boot, not saved:
   uint32_t forced = 0;     // sent although the channel did not become free
+  int16_t chip_temp[3] = {INT16_MIN, 0, 0};   // of the radio chip, tenths of a degree: now, lowest, highest since the restart; INT16_MIN = not known
   uint32_t rejected[5] = {};   // received without an error but unusable, by reason (RxReject.h); since the restart
   RxTiming timing;         // coding rates of the received packets
 
@@ -748,6 +749,7 @@ private:
         w.put("{\"now\":", c.now, ",\"seq\":", seq, ",\"since\":", d.since, ",\"tx\":", d.tx, ",\"tx_fail\":", d.tx_fail,
               ",\"bytes_tx\":", d.bytes_tx, ",\"forced\":", forced,
               ",\"rejected\":[", rejected[0], ",", rejected[1], ",", rejected[2], ",", rejected[3], ",", rejected[4], "],\"cr\":"); timingJson(w);
+        if (chip_temp[0] != INT16_MIN) w.put(",\"chip_temp\":[", Fix{chip_temp[0], 10, 1}, ",", Fix{chip_temp[1], 10, 1}, ",", Fix{chip_temp[2], 10, 1}, "]");
         w.put(",\"hour\":", d.busiest_hour, ",\"hour_rx\":", d.busiest_hour_rx, ",\"sfs\":[");
         return nextSection(c);
       case 1:                // "sf":0 = unknown

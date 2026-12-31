@@ -132,6 +132,7 @@ public:
   ChipInsight::Counters chipCounters;
   ChipInsight::Sense chipSense;
   ChipInsight::Gain chipGain;
+  ChipInsight::Clock chipClock;
   uint32_t chipStampsBad = 0;
 
   void loop() override {
@@ -142,6 +143,13 @@ public:
     if (!_stampsSet) {     // slot 0: end of the header, slot 1: end of the packet
       _stampsSet = r->setTimestampSource(0, RADIOLIB_LR2021_TIMESTAMP_SOURCE_HEADER) == RADIOLIB_ERR_NONE
                 && r->setTimestampSource(1, RADIOLIB_LR2021_TIMESTAMP_SOURCE_RX_DONE) == RADIOLIB_ERR_NONE;
+    }
+    if (_stampsSet && chipClock.due(ms)) {   // slot 2: end of the last transmission, see ChipInsight::Clock
+      if (!_clockSet) _clockSet = r->setTimestampSource(2, RADIOLIB_LR2021_TIMESTAMP_SOURCE_TX_DONE) == RADIOLIB_ERR_NONE;
+      uint32_t ago = 0;
+      const uint32_t asked = micros();
+      const bool ok = _clockSet && r->getTimestampValue(2, &ago) == RADIOLIB_ERR_NONE;
+      chipClock.look(ok ? ago : 0, asked, micros() - asked, ms);
     }
     if (chipGain.due(ms)) {
       uint32_t reg = 0;
@@ -421,6 +429,7 @@ public:
   uint8_t _mainSF = 0;     // set while a transmission or a channel scan on another SF is running
   uint8_t _scanSF = 0;     // SF for the next channel scan, 0 = main
   bool _stampsSet = false; // ChipInsight.h
+  bool _clockSet = false;
   uint32_t _countersAt = 0;
   CadGuard _cad;
 };

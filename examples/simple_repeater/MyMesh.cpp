@@ -5,6 +5,7 @@
 #include <helpers/RxReservePacketManager.h>
 #include <helpers/NetworkLink.h>
 #include <helpers/RxReject.h>
+#include <helpers/ClockRef.h>   // LOCAL ADDITION
 #include <helpers/NetworkHostname.h>
 #if defined(ESP_PLATFORM)
 #include <WiFi.h>
@@ -2056,6 +2057,17 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     radio_driver.formatChip(reply + 2, 150);
     return;
   }
+  if (strcmp(command, "get chip.clock") == 0) {  // the radio's crystal against the processor's clock, see helpers/ChipInsight.h
+    strcpy(reply, "> ");
+#ifdef WITH_MQTT_BRIDGE   // with network time: how far the node's own frequency is off, see helpers/ClockRef.h
+    if (clockRef.rate().pairs) {
+      clockRef.format(reply + 2, 150, radio_driver.chipClock.known(), radio_driver.chipClock.ppb(), (uint32_t)((double)_prefs.freq * 1e6 + 0.5));
+      return;
+    }
+#endif
+    radio_driver.chipClock.format(reply + 2, 150);
+    return;
+  }
   if (strcmp(command, "get chip.rx") == 0) {     // the chip's own counters next to the firmware's
     strcpy(reply, "> ");
     radio_driver.chipCounters.format(reply + 2, 150, radio_driver.getPacketsRecv(), radio_driver.getPacketsRecvErrors());
@@ -2262,6 +2274,9 @@ void MyMesh::loop() {
   if (StatisticsService::sampleDue()) {
     StatisticsService::onSample(getRTCClock()->getCurrentTime(), (int)_radio->getNoiseFloor(), board.getBattMilliVolts(), getTotalAirTime(), _prefs);
     StatisticsService::setRadio(getNumForced(), radio_driver.rxTiming, s_rx_reject.n);
+#ifdef WITH_MULTI_SF   // the LR2021 measures its own temperature, see helpers/ChipInsight.h
+    if (radio_driver.chipSense.reads) StatisticsService::setChipTemp(radio_driver.chipSense.temp, radio_driver.chipSense.low, radio_driver.chipSense.high);
+#endif
   }
   StatisticsService::loop();
   SpectrumService::loop(radio_driver);
