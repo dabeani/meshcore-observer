@@ -12,6 +12,12 @@ The version is set in [src/helpers/ObserverVersion.h](src/helpers/ObserverVersio
 
 **Legend:** **New** = new capability · **Fix** = bug fix · **Improvement** = enhancement to existing behavior · **Internal** = under the hood · **Docs** = documentation · **Build** = build system.
 
+## v1.19.3.23 — 2027-01-01
+
+- **New** — Statistics tab, Improve view: a table of all settings that shape how the repeater serves the mesh (21 commands in the groups timing, hops and adverts, radio and sending). Each row shows the value now, the standard value, what the page would set, what that rests on (measured here, the law, seen in your mesh, usual practice without measurements, agreed in your mesh, your decision) and its state. A tap opens the rule in one sentence and, where there is a proposal, the button to apply it.
+- **New** — Improve view: "How this page decides" lists the rules behind all proposals. Every rule points toward one value only, so following the page cannot go back and forth.
+- **Improvement** — Improve view: after a change of `txdelay`, `rxdelay`, `cad` or `radio.rxgain` the page proposes nothing for that setting until a full day and 50 repeated packets are in (seven days at most). The table shows it as "being measured".
+
 ## v1.19.3.22 — 2027-01-01
 
 - **Improvement** — Statistics tab, Improve view: one "Did it help?" card per setting. A setting that was switched several times, such as `cad` on, off and on again, got a card for each switch, which read like a fault that keeps coming back. Only the newest change of a setting is judged now. Home Assistant panel the same.

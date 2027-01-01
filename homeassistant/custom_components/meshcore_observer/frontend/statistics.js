@@ -345,7 +345,7 @@ var LAYOUT={
     +card("scatter",T("Signal of recent packets"),T("RSSI and SNR of each packet"))+card("comp",T("Range by direction"),T("How far you hear without a relay in between"))+card("hist",T("Signal quality"),T("Received packets by SNR"))+card("asnr",T("Average SNR"),T("Last 24 hours"))
     +card("gain",T("Receiver gain"),T("How far the receiver turned itself up for each packet"),"sx-hide")+card("foff",T("Transmitters off frequency"),T("Compared with the middle of all nodes heard directly"),"sx-hide")+"</div>"},
   nodes:function(){return'<div class="sx-c w"><div class="sx-bar"><input type="text" id="sx-find" placeholder="'+T("Search name or key")+'" aria-label="'+T("Search nodes")+'"><span class="sub" id="sx-ncount" style="margin:0"></span></div><div class="sx-scroll" id="sx-ntable" style="max-height:640px"></div></div>'},
-  improve:function(){return'<div id="sx-advtop"></div><div class="sx-grid" id="sx-adv"></div>'},
+  improve:function(){return'<div id="sx-advtop"></div><div class="sx-grid" id="sx-adv"></div><div id="sx-advset"></div>'},
   spectrum:function(){return'<div class="sx-c w" style="margin-bottom:12px"><div class="sx-bar" id="sx-sctl"></div><canvas id="sx-spec" style="width:100%;display:block;touch-action:pan-y;cursor:crosshair"></canvas><div class="sx-leg" id="sx-sleg"></div></div>'
     +'<div class="sx-tiles" id="sx-stiles"></div><div class="sx-grid"><div class="sx-c w"><h4>'+T("Your channel")+'</h4><div class="sub">'+T("From the noise up to the strongest signal, over the last minute")+'</div><canvas id="sx-own" style="width:100%;display:block"></canvas><div class="sx-leg"><span><i style="background:#338ced"></i>'+T("no packet")+'</span><span><i style="background:#0aac23"></i>'+T("receiving a packet")+'</span><span><i style="background:#e76624"></i>'+T("sending")+'</span></div></div>'
     +card("swords",T("What can be seen"),T("In the last minute"))+card("stab",T("How often each frequency was in use"),T("Share of the last minute"))+"</div>"},
@@ -1306,12 +1306,77 @@ function advice(){
   var ms=S.slots||[],dn2=ms.filter(function(x){return x.state!=="ok"});
   if(dn2.length)add("warn","run","mq",T("{0} MQTT server is not connected|{0} MQTT servers are not connected",dn2.length),dn2.map(function(x){return x.n+" ("+x.name+")"}).join(", "),{plus:T("Check address, port and login."),tab:"mqtt",label:mqttTab});else if(ms.length)ok("run",T("All MQTT servers are connected"));
   if(U.watchdog===0)add("tip","run","dog",T("Nothing wakes up a stuck receiver"),T("radio.watchdog is off."),{plus:T("With it, the receiver is started again when the radio has reported nothing for 5 minutes. The node itself keeps running, so a quiet place does no harm."),set:"set radio.watchdog 5",undo:"set radio.watchdog 0"});else ok("run",T("A silent receiver is started again after {0} minute|A silent receiver is started again after {0} minutes",U.watchdog));
+  o=o.filter(function(x){return!(x.id in LOCK&&locked(LOCK[x.id]))});
   var k={warn:0,tip:1,info:2};
   return{list:o.map(function(x,i){return[x,i]}).sort(function(x,y){return k[x[0].l]-k[y[0].l]||x[1]-y[1]}).map(function(x){return x[0]}),good:good};
+}
+/* ---- every setting: what it is now, what the page would set, and on what that rests ----
+   The proposals themselves are the tips of advice(); this table only lists them next to all other
+   settings, so that nothing is decided in two places.
+   Against going back and forth: every rule points toward one value only, and a setting the node
+   logs (LOCK) gets no proposal after a change until it was measured. */
+var BASIS=[K("measured here"),K("the law"),K("seen in your mesh"),K("usual practice, not measured"),K("agreed in your mesh"),K("your decision")];
+var LOCK={txd:0,rxd:1,cad:2,gain:5};   // tip -> setting as in SET
+// Changed less than a day ago, or fewer than 50 packets repeated since (for 7 days at most).
+function locked(k){
+  var x=(L.changes||[]).filter(function(y){return y[1]===k})[0];if(!x)return false;
+  var age=nowS()-x[0],n=0;if(age<86400)return true;if(age>604800||!st.cfg.radio.repeat)return false;
+  var m=less(countsNow(),counts(x[4]));Object.keys(m).forEach(function(f){n+=m[f][0]});return n<50}
+function settingRows(a){
+  var c=st.cfg.radio,by={},oo=function(v){return v==null?"—":v?T("on"):T("off")},no=T("No proposal:")+" ";
+  a.list.forEach(function(x){by[x.id]=x});
+  // group, command, now, standard, basis, tip, rule, logged setting, only when repeating
+  function row(g,cmd,now,std,b,id,rule,k,rp){var x=id&&by[id]||null,v=x&&x.set&&b<4?x.set.replace(/^set \S+ /,""):"";
+    return{g:g,cmd:cmd,now:now,std:std,b:b,id:id,x:x,rule:rule,lock:k>=0&&locked(k),off:rp&&!c.repeat,to:v==="on"||v==="off"?oo(v==="on"):lc(v)}}
+  return[
+    row(0,"txdelay",lc(c.txdelay),lc(.5),0,"txd",T("Changed only toward {0}: when the pause is below {1} and you hear more than one repeater, or when it is {2} or more and others were faster for most packets. The published tables for this value contradict each other, and none of them is measured.",lc(.5),lc(.3),lc(.8)),0,1),
+    row(0,"direct.txdelay",lc(U.direct_txdelay),lc(.3),3,"dtx",T("Set back to {0} when it is above 1. Only one repeater passes a direct packet on at each hop, so a long pause gains nothing.",lc(.3)),-1,1),
+    row(0,"rxdelay",lc(c.rxdelay),"0",3,"rxd",T("Set back to 0 when it is higher. It saves no traffic: every packet is still repeated once, only later."),1,1),
+    row(0,"cad",oo(c.cad),T("off"),0,"cad",T("Switched off only when packets wait at least {0} s longer before they are sent than the set pauses can explain. The page never proposes to switch it on.",lc(.3)),2,1),
+    row(0,"int.thresh",String(U.int_thresh),"0",3,"",no+T("nobody has published a value for it that rests on anything. 0 means off."),-1,1),
+    row(1,"flood.max",String(c.flood_max),"64",0,"max",T("Raised only when more than 10% of the packets arrive with more hops than allowed."),-1,1),
+    row(1,"flood.max.advert",String(c.flood_max_advert),"8",0,"adv",T("Lowered to 8 when adverts take more than a quarter of the airtime and the limit is above 8."),-1,1),
+    row(1,"flood.max.unscoped",String(c.flood_max_unscoped),"64",4,"uns",no+T("whether packets without a region are passed on is agreed in your mesh. The page only tells how many packets it concerns."),-1,1),
+    row(1,"flood.advert.interval",c.flood_advert_interval+" h","47 h",3,"fad",T("Set to 24 hours when it is below 12 or off. Most meshes use about one advert a day.")),
+    row(1,"advert.interval",c.advert_interval+" min","—",3,"",no+T("meshes use anything from off to 240 minutes, and these adverts only reach direct neighbours.")),
+    row(1,"multi.acks",String(U.multi_acks),"0",3,"ack",T("Proposed as 1, as several meshes use it. Nobody has published a measurement of what it brings.")),
+    row(1,"path.hash.mode",String(U.hash_mode),"0",2,"id",T("Raised by one when another repeater has the same short ID as you, or when more than half of the recent packets already carry longer IDs.")),
+    row(1,"loop.detect",c.loop_detect,"minimal",3,"loop",T("Switched to moderate only when it is off."),-1,1),
+    row(1,"repeat",oo(c.repeat),T("on"),5,"rep",no+T("whether this node repeats is up to you. For observing only, off is right.")),
+    row(2,"radio",[c.freq,c.bw,c.sf,c.cr].join(","),"—",4,"",no+T("frequency, bandwidth, spreading factor and coding rate must be the same for everybody in your mesh.")),
+    row(2,"tx",c.tx+" dBm","—",1,"",no+T("how much is allowed depends on the law where you are and on your antenna.")),
+    row(2,"dutycycle",dec(100/(1+c.af),0)+PC,"50"+PC,1,"duty",T("Lowered to 10% when the node is on 869.4 to 869.65 MHz, where the EU allows no more.")),
+    row(2,"radio.rxgain",oo(c.rxgain),T("on"),3,"gain",T("Switched on when it is off. The page never proposes to switch it off."),5),
+    row(2,"agc.reset.interval",String(U.agc),"0",0,"agc",T("Set to 4 only when the noise floor has been 14 dB above its best value of the day for half an hour.")),
+    row(2,"radio.watchdog",U.watchdog+" min","5 min",3,"dog",T("Set to 5 minutes when it is off.")),
+    row(2,"powersaving",oo(U.powersaving),T("off"),5,"",no+T("it is meant for battery and solar nodes, and up to you."))];
+}
+var SGROUPS=[K("Timing"),K("Hops and adverts"),K("Radio and sending")];
+function drawSettings(a){
+  var rows=settingRows(a),g=-1;
+  put("advset",'<div class="sx-c w" style="margin-top:12px"><h4>'+T("All settings, and what this page would change")+'</h4><div class="sub">'+T("Tap a setting to read its rule.")+'</div><div style="overflow-x:auto"><table>'
+    +thead([T("Setting"),T("Now"),T("Standard"),T("Proposal"),T("Based on"),T("State")])
+    +rows.map(function(r){var id="s:"+r.cmd,op=A.open===id,x=r.x,can=x&&x.set&&r.b<4&&!r.lock,
+      state=r.lock?T("being measured"):r.off?T("not used: repeating is off"):can?T("proposal"):x?T("note"):r.id?T("fine"):"—",
+      h=(r.g!==g?'<tr><th colspan="6" style="text-align:left;padding-top:12px;color:#8fa3bd">'+T(SGROUPS[g=r.g])+"</th></tr>":"")
+        +'<tr data-adv="'+id+'" style="cursor:pointer" aria-expanded="'+op+'"><td><code>'+r.cmd+"</code></td><td>"+esc(r.now)+"</td><td>"+esc(r.std)+"</td><td>"+(can?"<b>"+esc(r.to)+"</b>":r.lock?"—":T("keep"))+"</td><td>"+T(BASIS[r.b])+"</td><td>"+(can?'<span class="sx-tag" style="border-color:#338ced">'+state+"</span>":state)+"</td></tr>";
+      if(op)h+='<tr><td colspan="6"><div class="sx-more" style="padding-left:6px"><p>'+esc(r.rule)+"</p>"
+        +(r.lock?"<p>"+T("You changed this setting. The page proposes nothing for it until a full day and 50 repeated packets are in; “Did it help?” above shows the comparison.")+"</p>":"")
+        +(x&&!r.lock?"<p><b>"+esc(x.t)+"</b> "+esc(x.why)+"</p>"+(can&&x.care?'<p class="care"><b>'+T("Keep in mind:")+"</b> "+esc(x.care)+"</p>":""):"")
+        +(can?"<p><code>"+esc(x.set)+"</code></p>"+(A.err&&A.ask===x.id?'<p class="care"><b>'+T("Not changed:")+"</b> "+esc(A.err)+"</p>":"")
+          +'<div class="sx-bar">'+(A.ask===x.id&&!A.err?'<button class="sx-btn go" data-yes="'+x.id+'"'+(A.busy?" disabled":"")+">"+(A.busy?T("Changing…"):T("Yes, change it now"))+'</button><button class="sx-btn" data-no="1">'+T("Cancel")+"</button>":'<button class="sx-btn" data-ask="'+x.id+'">'+T("Apply this")+"</button>")+"</div>":"")
+        +"</div></td></tr>";
+      return h}).join("")+"</table></div></div>"
+    +'<div class="sx-c w" style="margin-top:12px"><h4>'+T("How this page decides")+'</h4><div class="sx-more" style="padding:6px 0 0"><p>1. '+T("Every proposal comes from a fixed rule. Tap a setting in the table to read its rule and what it rests on.")+"</p><p>2. "
+    +T("Each rule points one way only, toward one value. The page never proposes the opposite later, so following it cannot go back and forth.")+"</p><p>3. "
+    +T("After you change {0}, the page proposes nothing for that setting until a full day and 50 repeated packets are in.","<code>txdelay</code>, <code>rxdelay</code>, <code>cad</code>, <code>radio.rxgain</code>")+"</p><p>4. "
+    +T("Where meshes only follow a habit and nobody has measured it, the table says so. What must be the same for everybody in your mesh gets no proposal.")+"</p><p>5. "
+    +T("Nothing is changed unless you confirm it, and every change made here can be undone here.")+"</p></div></div>");
 }
 function advCount(a){return a?a.list.filter(function(x){return x.l!=="info"}).length:0}
 function drawImprove(){
   var a=advice();if(!a){put("adv",'<div class="sx-c w">'+empty(T("Comparing the settings with what was heard…"))+"</div>");return}
+  drawSettings(a);
   var n=advCount(a),wn=a.list.filter(function(x){return x.l==="warn"}).length;
   put("advtop",'<div class="sx-c w" style="margin-bottom:12px"><div class="sx-big">'+(n?T("{0} thing you could improve|{0} things you could improve",n):T("Nothing needs to change"))+'</div><p style="font-size:14px;margin:6px 0 0;line-height:1.5;color:#b9c6d8">'
     +(wn?T("{0} point should be looked at soon.|{0} points should be looked at soon.",wn)+" ":"")+(F?T("The packets counted here are those on {0}. The settings themselves always apply to all spreading factors.","SF"+F)+" ":"")+T("Tap a line to see the reasons. Nothing is changed unless you confirm it.")+(n?" "+T("It is best to change one thing at a time and give it a few days."):"")+"</p>"
