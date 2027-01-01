@@ -161,8 +161,10 @@ class Sim:
         return {**more, "now": now, "seq": self.seq, "since": self.t0, "gain_since": self.t0,
                 "gain": [[sf] + [int(k * v) for v in (4, 9, 20, 60, 90, 160, 300, 520, 900, 1700, 3900, 8800, 21000)] for sf, k in ((7, .7), (8, .2), (9, .1))], "tx": self.tx, "tx_fail": 2, "bytes_tx": self.tx * 70,
                 "hour": now // 3600 * 3600 - 72000, "hour_rx": 512, "sfs": list(self.sfs.values()), "self": SELF, "floods": 9120,
-                # cad switched off 30 h ago, txdelay changed long before
+                # cad switched off 30 h ago (and on and off before: only the newest gets a card), txdelay changed long before
                 "changes": [[now - 108000, 2, 1, 0, [[7, 4700, 2400, 1400, 4700 * 2900], [8, 1050, 210, 100, 1050 * 4200]]],
+                            [now - 200000, 2, 0, 1, [[7, 3100, 1500, 900, 3100 * 2900]]],
+                            [now - 300000, 2, 1, 0, [[7, 2500, 1200, 700, 2500 * 2900]]],
                             [now - 900000, 0, 100, 50, [[7, 1900, 940, 560, 1900 * 3000]]]], "fate": fate, "crossed": 402, "rep": self.rep,
                 "cross": [[1, DIRECT[2]["k"][:4], 7, 8, 251, now - 60, 120.5], [1, DIRECT[2]["k"][:4], 8, 7, 51, now - 90, 20.5],
                           [1, RELAYS[9]["k"][:4], 7, 8, 140, now - 60, 44.0], [2, "", 7, 8, 40, now - 900, 40.0], [0, "", 8, 9, 41, now - 4000, 41]],

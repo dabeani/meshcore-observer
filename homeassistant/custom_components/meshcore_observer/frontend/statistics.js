@@ -1179,8 +1179,12 @@ function timing(){
 function shift(a,b,i){var d=0,q=0;Object.keys(a).forEach(function(f){if(!b[f])return;var n=a[f][0],k=b[f][0],N=n+k,m=a[f][i]+b[f][i];if(!n||!k||N<2)return;d+=a[f][i]-n*m/N;q+=n*k*m*(N-m)/(N*N*(N-1))});return q?d/Math.sqrt(q):0}
 function effects(){   // what became of the last changes
   var g=[],out=[];(L.changes||[]).forEach(function(x){var l=g[g.length-1];if(l&&l.t-x[0]<180){l.x.push(x);l.b=counts(x[4])}else g.push({t:x[0],x:[x],b:counts(x[4])})});
+  // One card per setting: an older change of a setting that was changed again since is history,
+  // and a row of cards about the same setting reads like a fault that keeps coming back.
+  var seen={};
   g.forEach(function(e,i){
-    if(out.length>2||e.x.some(function(x){return x[1]>5}))return;
+    var again=e.x.every(function(x){return seen[x[1]]});e.x.forEach(function(x){seen[x[1]]=1});
+    if(again||out.length>2||e.x.some(function(x){return x[1]>5}))return;
     var next=g[i-1],prev=g[i+1],a=less(next?next.b:countsNow(),e.b),b=less(e.b,prev?prev.b:{}),n=0,wa=0,wb=0,sfs=Object.keys(a).filter(function(f){return a[f][0]>=20&&b[f]&&b[f][0]>=20});
     Object.keys(a).forEach(function(f){n+=a[f][0]});sfs.forEach(function(f){wa+=a[f][3];wb+=b[f][3]/b[f][0]*a[f][0]});
     out.push({t:e.t,x:e.x,i:i,n:n,a:a,b:b,sfs:sfs,secs:(next?next.t:nowS())-e.t,wait:wb?wa/wb:1,on:shift(a,b,2),first:shift(a,b,1)});
