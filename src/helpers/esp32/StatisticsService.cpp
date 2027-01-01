@@ -165,6 +165,11 @@ void setChipTemp(int16_t now10, int16_t low10, int16_t high10) {
   Lock lock;
   s_c->chip_temp[0] = now10; s_c->chip_temp[1] = low10; s_c->chip_temp[2] = high10;
 }
+void setOwnFreq(const int32_t f[3]) {
+  if (!s_c) return;
+  Lock lock;
+  s_c->own_freq[0] = f[0]; s_c->own_freq[1] = f[1]; s_c->own_freq[2] = f[2];
+}
 void onDecision(uint32_t now, Decision why, uint8_t sf) { if (s_c) { Lock lock; s_c->onDecision(now, why, sf); } }
 
 void onAdvert(uint32_t now, const mesh::Packet* pkt, const mesh::Identity& id,

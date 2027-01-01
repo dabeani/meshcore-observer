@@ -177,5 +177,91 @@ private:
   bool _have = false;
 };
 
+// Noise taken for a packet: the LR2021 board counted hundreds of "packets" of types MeshCore does not
+// have, the SX1262 board next to it two (six days, 2027-01-01). A header read out of noise that says
+// "no checksum follows" makes the chip deliver whatever came after it. The firmware drops such
+// packets by the "checksum present" bit of the packet status (lastRxHadCRC), which on this chip never
+// said "absent". This compares all ten status bytes of packets that cannot be MeshCore (version not
+// 0, or a type that does not exist) with those of the others, to find what tells them apart.
+// Counting only: nothing about receiving changes.
+struct StatusBits {
+  static const uint8_t kBytes = 10, kVals = 5;
+  struct Class {
+    uint32_t n = 0, val_n[kVals] = {}, val_other = 0;
+    uint8_t all[kBytes], any[kBytes] = {}, val[kVals] = {};   // bits set in every / in any status; values of byte 0
+    Class() { for (uint8_t i = 0; i < kBytes; i++) all[i] = 0xFF; }
+  } cls[2];                                                    // 0 = may be MeshCore, 1 = cannot be
+
+  // header: the first byte of the packet (route 2 bits, type 4 bits, version 2 bits)
+  static bool foreign(uint8_t header) {
+    const uint8_t type = (header >> 2) & 0x0F;
+    return (header >> 6) != 0 || (type >= 12 && type <= 14);
+  }
+  void add(const uint8_t* status, uint8_t header) {
+    Class& c = cls[foreign(header) ? 1 : 0];
+    c.n++;
+    for (uint8_t i = 0; i < kBytes; i++) { c.all[i] &= status[i]; c.any[i] |= status[i]; }
+    for (uint8_t i = 0; i < kVals; i++) {
+      if (c.val_n[i] && c.val[i] != status[0]) continue;
+      c.val[i] = status[0]; c.val_n[i]++;
+      return;
+    }
+    c.val_other++;
+  }
+  // "412: byte 0 11 x400, 15 x12; always 10000000000000000001, ever 1FFF7F7F7F3CFFFFFF0D"
+  void format(char* out, size_t size, uint8_t which) const {
+    const Class& c = cls[which ? 1 : 0];
+    if (!c.n) { snprintf(out, size, "none"); return; }
+    int p = snprintf(out, size, "%lu: byte 0", (unsigned long)c.n);
+    for (uint8_t i = 0; i < kVals && c.val_n[i] && p < (int)size; i++)
+      p += snprintf(out + p, size - p, "%s %02X x%lu", i ? "," : "", (unsigned)c.val[i], (unsigned long)c.val_n[i]);
+    if (c.val_other && p < (int)size) p += snprintf(out + p, size - p, ", others x%lu", (unsigned long)c.val_other);
+    for (uint8_t k = 0; k < 2 && p < (int)size; k++) {
+      p += snprintf(out + p, size - p, "%s", k ? ", ever " : "; always ");
+      for (uint8_t i = 0; i < kBytes && p < (int)size; i++) p += snprintf(out + p, size - p, "%02X", (unsigned)(k ? c.any[i] : c.all[i]));
+    }
+  }
+};
+
+// Did the header of a received packet announce a checksum? The status bit for it is of no use on
+// this chip: byte 0 of the packet status only ever gains bits (11, 15, 1D, 1F within minutes of a
+// restart, then 1F for good), so it says "checksum present" for every packet after the first.
+// The length of the packet tells it instead. Behind the header a packet has n blocks of 5 to 8
+// symbols, and n depends on the length and on whether 16 bits of checksum follow. The chip times the
+// packet to the microsecond, so the number of symbols is known exactly: it fits the length with a
+// checksum, without one, or with both (when the 16 bits do not need a block of their own).
+// Counting only, per class of StatusBits: nothing about receiving changes.
+struct CrcFit {
+  enum Fit : uint8_t { WITH = 0, WITHOUT = 1, EITHER = 2, NEITHER = 3, kFits = 4 };
+  uint32_t n[2][kFits] = {};
+
+  // blocks behind the header's block, explicit header
+  static uint32_t blocks(uint8_t sf, float bw_khz, int len, bool crc) {
+    const bool slow = (float)(1UL << sf) / bw_khz > 16.0f;            // low data rate optimisation
+    const int32_t bits = 8 * (int32_t)len - 4 * (int32_t)sf + 28 + (crc ? 16 : 0), per = 4 * ((int32_t)sf - (slow ? 2 : 0));
+    return bits > 0 ? (uint32_t)((bits + per - 1) / per) : 0;
+  }
+  // payload_us: from the end of the header's block to the end of the packet, as the chip timed it
+  static Fit fit(uint32_t payload_us, uint8_t sf, float bw_khz, int len) {
+    const float sym_us = (float)(1UL << sf) * 1000.0f / bw_khz;
+    const uint32_t symbols = (uint32_t)((float)payload_us / sym_us + 0.5f);
+    bool ok[2] = {false, false};
+    for (uint8_t crc = 0; crc < 2; crc++) {
+      const uint32_t b = blocks(sf, bw_khz, len, crc != 0);
+      for (uint32_t c = 5; c <= 8; c++) if (symbols == b * c) ok[crc] = true;
+    }
+    return ok[1] ? (ok[0] ? EITHER : WITH) : (ok[0] ? WITHOUT : NEITHER);
+  }
+  void add(uint32_t payload_us, uint8_t sf, float bw_khz, int len, uint8_t header) {
+    if (!payload_us || sf < 5 || sf > 12 || len <= 0) return;
+    n[StatusBits::foreign(header) ? 1 : 0][fit(payload_us, sf, bw_khz, len)]++;
+  }
+  // "may be MeshCore: with checksum 1500, without 3, either 1100, neither 2; cannot be: with 0, without 40, either 30, neither 1"
+  void format(char* out, size_t size) const {
+    snprintf(out, size, "may be MeshCore: with checksum %lu, without %lu, either %lu, neither %lu; cannot be: with %lu, without %lu, either %lu, neither %lu",
+             (unsigned long)n[0][WITH], (unsigned long)n[0][WITHOUT], (unsigned long)n[0][EITHER], (unsigned long)n[0][NEITHER],
+             (unsigned long)n[1][WITH], (unsigned long)n[1][WITHOUT], (unsigned long)n[1][EITHER], (unsigned long)n[1][NEITHER]);
+  }
+};
 
 }  // namespace ChipInsight

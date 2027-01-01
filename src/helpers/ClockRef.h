@@ -56,6 +56,18 @@ public:
   }
 
   // radio_ppb: ChipInsight::Clock::ppb(), radio_known: its known(); hz: the node's frequency
+  // For the Statistics tab, once both halves are known (6 hours of time answers): how far the node's
+  // own frequency is off in Hz, how exact that is in Hz, and over how many hours it was measured.
+  bool offset(bool radio_known, int32_t radio_ppb, uint32_t hz, int32_t out[3]) const {
+    const Rate r = rate();
+    if (!r.known || !radio_known) return false;
+    const int64_t khz = hz / 1000;
+    out[0] = (int32_t)(((int64_t)r.ppb + radio_ppb) * khz / 1000000);
+    out[1] = (int32_t)((int64_t)r.coarse_ppb * khz / 1000000);
+    out[2] = (int32_t)(r.span_s / 3600);
+    return true;
+  }
+
   void format(char* out, size_t size, bool radio_known, int32_t radio_ppb, uint32_t hz) const {
     const Rate r = rate();
     if (r.span_s < 3000 || !radio_known) {              // one hour between time answers: nothing to say before the second

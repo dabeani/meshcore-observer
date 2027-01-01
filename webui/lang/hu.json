@@ -866,6 +866,7 @@
  "{0} transmitter is noticeably off.|{0} transmitters are noticeably off.": "{0} adó észrevehetően eltér.",
  "All transmitters are close together.": "Minden adó közel van egymáshoz.",
  "LoRa copes with about a quarter of the bandwidth, here {0} kHz. The further off a node is, the sooner its weak packets are lost.": "A LoRa a sávszélesség nagyjából negyedét viseli el, itt {0} kHz-et. Minél nagyobb egy csomópont eltérése, annál hamarabb elvesznek a gyenge csomagjai.",
+ "This node itself is {0} Hz off its set frequency, give or take {1} Hz (measured against network time over {2} hours).": "Ez a csomópont maga {0} Hz-cel tér el a beállított frekvenciájától, körülbelül {1} Hz pontossággal (a hálózati időhöz mérve {2} óra alatt).",
  "The middle of all is {0} from the frequency of this node.": "A középérték {0} eltérésre van ennek a csomópontnak a frekvenciájától.",
  "Off by": "Eltérés",
  "Share of the bandwidth": "A sávszélesség aránya",

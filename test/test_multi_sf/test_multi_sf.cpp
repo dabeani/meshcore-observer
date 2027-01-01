@@ -365,6 +365,68 @@ TEST(ClockRef, RateOfTheProcessorClockFromHourlyTimeAnswers) {
   fresh.note(s0, 0, 0, 20000); fresh.note(s0 + 2, 0, 2000000, 2020000);
   fresh.format(out, sizeof(out), true, 3300, 869618000u);
   EXPECT_NE(nullptr, strstr(out, "not measured yet (2 time answers over 0 min, radio/cpu +3300 ppb)")) << out;
+  // for the Statistics tab: only once both halves are known
+  int32_t f[3] = {0, 0, 0};
+  EXPECT_FALSE(early.offset(true, 0, 869618000u, f));
+  EXPECT_FALSE(c.offset(false, 3300, 869618000u, f));
+  ASSERT_TRUE(c.offset(true, 3300, 869618000u, f));
+  EXPECT_NEAR(11566, f[0], 140);
+  EXPECT_NEAR(402, f[1], 3);
+  EXPECT_EQ(12, f[2]);
+}
+
+TEST(ChipInsight, CrcFitTellsFromTheSymbolsWhetherAChecksumWasSent) {
+  typedef ChipInsight::CrcFit F;
+  // SF7, 62.5 kHz: 28 bits a block, 2048 us a symbol. 59 bytes: 472 bits, 17 blocks without and 18 with the checksum
+  EXPECT_EQ(17u, F::blocks(7, 62.5f, 59, false));
+  EXPECT_EQ(18u, F::blocks(7, 62.5f, 59, true));
+  EXPECT_EQ(F::WITH, F::fit(18 * 5 * 2048 + 3, 7, 62.5f, 59));       // 4/5 with a checksum, 3 us late
+  EXPECT_EQ(F::WITH, F::fit(18 * 8 * 2048 - 40, 7, 62.5f, 59));      // 4/8
+  EXPECT_EQ(F::WITHOUT, F::fit(17 * 5 * 2048, 7, 62.5f, 59));
+  EXPECT_EQ(F::WITHOUT, F::fit(17 * 7 * 2048, 7, 62.5f, 59));
+  EXPECT_EQ(F::NEITHER, F::fit(17 * 5 * 2048 + 2048, 7, 62.5f, 59));
+  // 60 bytes: 480 bits, 18 blocks either way
+  EXPECT_EQ(F::blocks(7, 62.5f, 60, false), F::blocks(7, 62.5f, 60, true));
+  EXPECT_EQ(F::EITHER, F::fit(18 * 6 * 2048, 7, 62.5f, 60));
+  // SF8 at 62.5 kHz: 4096 us a symbol, 32 bits a block; SF12 at 125 kHz runs with 40 bits a block
+  EXPECT_EQ(F::WITH, F::fit(F::blocks(8, 62.5f, 100, true) * 8 * 4096, 8, 62.5f, 100));
+  EXPECT_EQ(4u, F::blocks(12, 125.0f, 20, true));
+  F f;
+  f.add(0, 7, 62.5f, 59, 0x11);                                       // not timed: not counted
+  f.add(18 * 5 * 2048, 7, 62.5f, 59, 0x11);
+  f.add(17 * 5 * 2048, 7, 62.5f, 59, 0xB7);
+  f.add(17 * 5 * 2048, 7, 62.5f, 59, 0x11);
+  char out[150];
+  f.format(out, sizeof(out));
+  EXPECT_STREQ("may be MeshCore: with checksum 1, without 1, either 0, neither 0; cannot be: with 0, without 1, either 0, neither 0", out);
+  memset(f.n, 0xFF, sizeof(f.n));                                     // the longest reply is cut, not written past the end
+  f.format(out, sizeof(out));
+  EXPECT_EQ(149u, strlen(out));
+}
+
+TEST(ChipInsight, StatusBitsOfPacketsThatCannotBeMeshCore) {
+  EXPECT_FALSE(ChipInsight::StatusBits::foreign(0x11));   // version 0, type 4
+  EXPECT_FALSE(ChipInsight::StatusBits::foreign(0x3D));   // type 15: raw custom
+  EXPECT_TRUE(ChipInsight::StatusBits::foreign(0x35));    // type 13 does not exist
+  EXPECT_TRUE(ChipInsight::StatusBits::foreign(0xB7));    // version 2
+  ChipInsight::StatusBits b;
+  char out[150];
+  b.format(out, sizeof(out), 1);
+  EXPECT_STREQ("none", out);
+  const uint8_t real1[10] = {0x11, 40, 20, 90, 88, 0x04, 0, 1, 2, 13}, real2[10] = {0x14, 41, 24, 91, 89, 0x08, 0, 3, 4, 8};
+  const uint8_t noise[10] = {0x01, 207, 0xD8, 108, 110, 0x04, 0xFF, 0, 9, 13};
+  b.add(real1, 0x11); b.add(real1, 0x15); b.add(real2, 0x09); b.add(noise, 0xB7);
+  b.format(out, sizeof(out), 0);
+  EXPECT_STREQ("3: byte 0 11 x2, 14 x1; always 1028105A580000010008, ever 15291C5B590C0003060D", out);
+  b.format(out, sizeof(out), 1);
+  EXPECT_STREQ("1: byte 0 01 x1; always 01CFD86C6E04FF00090D, ever 01CFD86C6E04FF00090D", out);
+  // more values of byte 0 than there is room for, and the longest reply still fits
+  ChipInsight::StatusBits many;
+  uint8_t s[10]; memset(s, 0xFF, sizeof(s));
+  for (int i = 0; i < 4000000; i += 997) { s[0] = (uint8_t)(i % 9); many.add(s, 0); }
+  many.format(out, sizeof(out), 0);
+  EXPECT_NE(nullptr, strstr(out, "others x")) << out;
+  EXPECT_LT(strlen(out), 140u) << out;
 }
 
 TEST(ChipInsight, PayloadTimeFromTheTwoTimestamps) {

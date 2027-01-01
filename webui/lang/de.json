@@ -866,6 +866,7 @@
  "{0} transmitter is noticeably off.|{0} transmitters are noticeably off.": "{0} Sender liegt merklich daneben.|{0} Sender liegen merklich daneben.",
  "All transmitters are close together.": "Alle Sender liegen nah beieinander.",
  "LoRa copes with about a quarter of the bandwidth, here {0} kHz. The further off a node is, the sooner its weak packets are lost.": "LoRa verträgt etwa ein Viertel der Bandbreite, hier {0} kHz. Je weiter ein Knoten daneben liegt, desto eher gehen seine schwachen Pakete verloren.",
+ "This node itself is {0} Hz off its set frequency, give or take {1} Hz (measured against network time over {2} hours).": "Dieser Knoten selbst liegt {0} Hz neben seiner eingestellten Frequenz, auf etwa {1} Hz genau (gemessen an der Netzwerkzeit über {2} Stunden).",
  "The middle of all is {0} from the frequency of this node.": "Die Mitte aller liegt {0} neben der Frequenz dieses Knotens.",
  "Off by": "Abweichung",
  "Share of the bandwidth": "Anteil der Bandbreite",

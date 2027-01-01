@@ -834,6 +834,15 @@ Packets whose header could not be read are not in this list; see `get rx.unread`
 
 ---
 
+#### What the chip says about packets that cannot be MeshCore (LR2021 boards)
+**Usage:** `get chip.fit`, `get chip.status`, `get chip.status.noise`
+
+**Output:** `> 412: byte 0 11 x400, 15 x12; always 10000000000000000001, ever 1FFF7F7F7F3CFFFFFF0D`. Noise is sometimes taken for a packet: a header read out of noise that says "no checksum follows" makes the chip deliver whatever came after it. `get chip.status.noise` covers received packets that cannot be MeshCore (version not 0, or a type that does not exist), `get chip.status` all others: how many, the values of the first byte of the chip's packet status (it holds the "checksum present" bit and the coding rate), and for all ten status bytes which bits were set every time and which were ever set. A bit that differs between the two tells such packets apart. Counts since the restart; reads only.
+
+`get chip.fit` → `> may be MeshCore: with checksum 1500, without 3, either 1100, neither 2; cannot be: with 0, without 40, either 30, neither 1`. The status byte turned out to be of no use (it only ever gains bits), so the packet's length is used: the chip times each packet to the microsecond, which gives its exact number of symbols, and that number fits the packet's length with a checksum, without one, or with both. Noise shows up as "without".
+
+---
+
 #### Check that the driver does not drop good packets (LR2021 boards)
 **Usage:** `get rx.wipe`
 

@@ -120,9 +120,13 @@ public:
 
   int recvRaw(uint8_t* bytes, int sz) override {
     int len = RadioLibWrapper::recvRaw(bytes, sz);
-    if (len > 0) _rxSF = readRxSF();   // at once: the chip keeps it for the latest packet only
+    if (len > 0) { _rxSF = readRxSF(); statusBits.add(_rxStatus, bytes[0]); }   // at once: the chip keeps it for the latest packet only
 #ifdef WITH_STATISTICS
-    if (len > 0) rxTiming.exact(chipPayloadMicros());
+    if (len > 0) {
+      const uint32_t us = chipPayloadMicros();
+      rxTiming.exact(us);
+      crcFit.add(us, _rxSF, ((CustomLR2021 *)_radio)->getBandwidthKhz(), len, bytes[0]);
+    }
     timed(len, _rxSF, ((CustomLR2021 *)_radio)->getBandwidthKhz());
 #endif
     return len;
@@ -133,6 +137,8 @@ public:
   ChipInsight::Sense chipSense;
   ChipInsight::Gain chipGain;
   ChipInsight::Clock chipClock;
+  ChipInsight::StatusBits statusBits;
+  ChipInsight::CrcFit crcFit;
   uint32_t chipStampsBad = 0;
 
   void loop() override {
@@ -208,9 +214,10 @@ public:
   // sender's frequency error in Hz (datasheet rev. 2.2), byte 9 the gain step the receiver
   // had chosen, 1 to 13 (undocumented, https://github.com/beala/lr2021-re docs/agc-gain.md).
   uint8_t readRxSF() {
-    uint8_t b[10] = {0};
+    uint8_t* b = _rxStatus;
+    memset(_rxStatus, 0, sizeof(_rxStatus));
     _rxGain = 0; _rxFreqKnown = false;
-    if (((CustomLR2021 *)_radio)->readPacketStatus(b, sizeof(b)) != RADIOLIB_ERR_NONE) return 0;
+    if (((CustomLR2021 *)_radio)->readPacketStatus(b, sizeof(_rxStatus)) != RADIOLIB_ERR_NONE) return 0;
     if (b[9] >= 1 && b[9] <= 13) {     // otherwise not a chip that reports it
       _rxGain = b[9];
       _rxFreqHz = (int32_t)((uint32_t)b[6] << 24 | (uint32_t)b[7] << 16 | (uint32_t)b[8] << 8) >> 8;
@@ -421,6 +428,7 @@ public:
 
 
   private:
+  uint8_t _rxStatus[10] = {0};   // packet status of the last received packet
   uint8_t _rxSF = 0;       // of the last received packet, like the next three
   uint8_t _rxGain = 0;
   bool _rxFreqKnown = false;

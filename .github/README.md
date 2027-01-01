@@ -38,6 +38,10 @@ MeshCore. The general description of MeshCore is in the [original README](../REA
 Ready-made files are under [Releases](https://github.com/dabeani/meshcore-observer/releases). *Latest build* follows
 every change.
 
+Versions read `v1.19.X.Y`: `1.19` is the MeshCore version, `X` the build of the upstream observer firmware this is
+based on, `Y` the number of this firmware on top of it. The `ver` command, the web page and Home Assistant show it;
+[the changelog](../CHANGELOG_OBSERVER.md) lists every version.
+
 | Board | File |
 |---|---|
 | Seeed Wio-LR2021 Dev Kit | `Wio_LR2021_DevKit_repeater_observer_mqtt`, without MQTT and portal `Wio_LR2021_DevKit_repeater` |
@@ -58,6 +62,7 @@ the portal.
 
 - [Settings and commands](../docs/cli_commands.md)
 - [MQTT observer](../MQTT_IMPLEMENTATION.md)
-- [What changed](../CHANGELOG.md)
+- [What changed in this firmware](../CHANGELOG_OBSERVER.md), version by version
+- [What changed in the observer firmware it is built on](../CHANGELOG.md)
 
 Try the portal without a device: `python3 scripts/webconfig_mock_server.py`, password `password`.

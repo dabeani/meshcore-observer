@@ -866,6 +866,7 @@
  "{0} transmitter is noticeably off.|{0} transmitters are noticeably off.": "{0} vysielač je badateľne mimo.|{0} vysielače sú badateľne mimo.|{0} vysielačov je badateľne mimo.",
  "All transmitters are close together.": "Všetky vysielače sú blízko seba.",
  "LoRa copes with about a quarter of the bandwidth, here {0} kHz. The further off a node is, the sooner its weak packets are lost.": "LoRa znesie približne štvrtinu šírky pásma, tu {0} kHz. Čím viac je uzol mimo, tým skôr sa jeho slabé pakety stratia.",
+ "This node itself is {0} Hz off its set frequency, give or take {1} Hz (measured against network time over {2} hours).": "Tento uzol je sám {0} Hz mimo svojej nastavenej frekvencie, s presnosťou asi {1} Hz (merané podľa sieťového času počas {2} hodín).",
  "The middle of all is {0} from the frequency of this node.": "Stred všetkých je {0} od frekvencie tohto uzla.",
  "Off by": "Odchýlka",
  "Share of the bandwidth": "Podiel šírky pásma",

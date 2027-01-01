@@ -91,6 +91,7 @@ struct NeighbourInfo {
   int8_t snr; // multiplied by 4, user should divide to get float value
 };
 
+#include <helpers/ObserverVersion.h>   // LOCAL ADDITION: this firmware's own version, v1.19.X.Y, and its date
 #ifndef FIRMWARE_BUILD_DATE
   #define FIRMWARE_BUILD_DATE   "3 Dec 2026"
 #endif

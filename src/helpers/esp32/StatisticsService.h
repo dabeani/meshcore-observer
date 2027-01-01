@@ -27,6 +27,7 @@ void onTx(uint32_t now, const mesh::Packet* pkt, int len, uint8_t sf, uint32_t a
 void onRxFail(uint32_t now, const RxFail::Entry& e);
 void onRxUnread(uint32_t now, uint32_t n);          // packet starts the radio could not read
 void onTxFail();
+void setOwnFreq(const int32_t f[3]);   // the node's own frequency error (ClockRef.h): Hz, how exact in Hz, hours measured
 void setChipTemp(int16_t now10, int16_t low10, int16_t high10);   // of the radio chip (ChipInsight.h), tenths of a degree
 void setRadio(uint32_t forced, const RxTiming& t, const uint32_t* rejected = NULL);   // rejected: RxReject::n   // Dispatcher::getNumForced(); once a minute
 void onDecision(uint32_t now, NodeStatistics::Decision why, uint8_t sf);   // about a received flood packet

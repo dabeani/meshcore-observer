@@ -2068,6 +2068,16 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     radio_driver.chipClock.format(reply + 2, 150);
     return;
   }
+  if (strcmp(command, "get chip.fit") == 0) {    // does a packet's length in symbols fit one with a checksum? See helpers/ChipInsight.h
+    strcpy(reply, "> ");
+    radio_driver.crcFit.format(reply + 2, 150);
+    return;
+  }
+  if (strncmp(command, "get chip.status", 15) == 0) {  // packet status bits: packets that may be MeshCore, with ".noise" those that cannot be
+    strcpy(reply, "> ");
+    radio_driver.statusBits.format(reply + 2, 150, strcmp(command + 15, ".noise") == 0);
+    return;
+  }
   if (strcmp(command, "get chip.rx") == 0) {     // the chip's own counters next to the firmware's
     strcpy(reply, "> ");
     radio_driver.chipCounters.format(reply + 2, 150, radio_driver.getPacketsRecv(), radio_driver.getPacketsRecvErrors());
@@ -2276,6 +2286,10 @@ void MyMesh::loop() {
     StatisticsService::setRadio(getNumForced(), radio_driver.rxTiming, s_rx_reject.n);
 #ifdef WITH_MULTI_SF   // the LR2021 measures its own temperature, see helpers/ChipInsight.h
     if (radio_driver.chipSense.reads) StatisticsService::setChipTemp(radio_driver.chipSense.temp, radio_driver.chipSense.low, radio_driver.chipSense.high);
+#ifdef WITH_MQTT_BRIDGE
+    int32_t own[3];
+    if (clockRef.offset(radio_driver.chipClock.known(), radio_driver.chipClock.ppb(), (uint32_t)((double)_prefs.freq * 1e6 + 0.5), own)) StatisticsService::setOwnFreq(own);
+#endif
 #endif
   }
   StatisticsService::loop();

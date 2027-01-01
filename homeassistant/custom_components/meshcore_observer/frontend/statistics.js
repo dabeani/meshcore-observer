@@ -917,7 +917,7 @@ function drawOff(){
   var bad=a.filter(function(o){return o[5]>10}).length;
   put("foff",'<p class="sx-expl" style="margin:0 0 8px">'+(bw?(bad?T("{0} transmitter is noticeably off.|{0} transmitters are noticeably off.",bad):T("All transmitters are close together."))+" "
       +T("LoRa copes with about a quarter of the bandwidth, here {0} kHz. The further off a node is, the sooner its weak packets are lost.",dec(bw/4,1))+" ":"")
-      +T("The middle of all is {0} from the frequency of this node.",khz(mid))+'</p><div class="sx-scroll" style="max-height:340px"><table>'
+      +T("The middle of all is {0} from the frequency of this node.",khz(mid))+(L&&L.own_freq?" "+T("This node itself is {0} Hz off its set frequency, give or take {1} Hz (measured against network time over {2} hours).",(L.own_freq[0]<0?"−":"+")+num(Math.abs(L.own_freq[0])),num(L.own_freq[1]),num(L.own_freq[2])):"")+'</p><div class="sx-scroll" style="max-height:340px"><table>'
     +thead([T("Node"),T("Off by"),T("Share of the bandwidth"),T("Packets")])+a.slice(0,30).map(function(o){
       return"<tr"+(o[1]?' data-k="'+o[1].k+'"':"")+'><td><div class="sx-nm">'+(o[1]?icon(o[1].t)+" ":"")+esc(o[0])+"</div></td><td>"+khz(o[4])+"</td><td>"+(o[5]==null?"—":pc(o[5])+" "+(o[5]>20?"▲ "+T("far off"):o[5]>10?"△ "+T("noticeable"):"✓ "+T("fine")))+"</td><td>"+num(o[2])+"</td></tr>"}).join("")+"</table></div>")}
 
