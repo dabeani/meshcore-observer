@@ -234,7 +234,9 @@ SIM = Sim()
 
 
 SETUP = {"password": 1, "guest": -1, "owner": 0, "direct_txdelay": 0.3, "int_thresh": 0, "agc": 0,
-         "hash_mode": 0, "multi_acks": 1, "powersaving": 0, "watchdog": 5, "alerts": 0}
+         "hash_mode": 0, "multi_acks": 1, "powersaving": 0, "watchdog": 5, "alerts": 0,
+         # the owner keeps loop.detect as it is, and took "multi.acks 1" back once (src/helpers/ImproveKeep.h)
+         "keep": [["loop", 1, int(time.time()) - 86400, "", 0, 0], ["ack", 2, int(time.time()) - 7200, "1", 6, 999]]}
 
 
 class Spectrum:

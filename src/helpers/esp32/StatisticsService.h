@@ -41,6 +41,11 @@ bool sampleDue();                    // true once a minute: then call onSample()
 // tx_air_total: the node's running total in ms.
 void onSample(uint32_t now, int noise, uint16_t batt_mv, uint32_t tx_air_total, const NodePrefs& prefs);
 
+// What the owner decided about the proposals of the Improve view (helpers/ImproveKeep.h), in a file of its own.
+bool keepApply(const char* args);    // main loop only: "ID KIND [VALUE [REPEATERS [RADIO]]]"; saved at once
+size_t keepJson(char* out, size_t max);   // any task; "[]" when there is nothing
+int keepCount();
+
 void loop();                         // saves once an hour, a small piece per call
 void saveNow();                      // main loop only; done by itself before an orderly reboot
 void requestSave();                  // from any task: the main loop saves at once

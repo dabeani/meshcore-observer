@@ -959,5 +959,14 @@
  "Each rule points one way only, toward one value. The page never proposes the opposite later, so following it cannot go back and forth.": "Jede Regel zeigt nur in eine Richtung, auf einen Wert. Die Seite schlägt später nie das Gegenteil vor; wer ihr folgt, kann also nicht hin und her geraten.",
  "After you change {0}, the page proposes nothing for that setting until a full day and 50 repeated packets are in.": "Nachdem du {0} geändert hast, schlägt die Seite für diese Einstellung nichts vor, bis ein ganzer Tag und 50 wiederholte Pakete zusammen sind.",
  "Where meshes only follow a habit and nobody has measured it, the table says so. What must be the same for everybody in your mesh gets no proposal.": "Wo Meshes nur einer Gewohnheit folgen und niemand gemessen hat, sagt die Tabelle das. Was bei allen in deinem Mesh gleich sein muss, bekommt keinen Vorschlag.",
- "Nothing is changed unless you confirm it, and every change made here can be undone here.": "Nichts wird geändert, ohne dass du es bestätigst, und jede hier gemachte Änderung lässt sich hier rückgängig machen."
+ "Nothing is changed unless you confirm it, and every change made here can be undone here.": "Nichts wird geändert, ohne dass du es bestätigst, und jede hier gemachte Änderung lässt sich hier rückgängig machen.",
+ "kept by you": "von dir belassen",
+ "undone by you": "von dir zurückgenommen",
+ "You chose to keep this as it is. The page proposes nothing for it.": "Du hast entschieden, das so zu belassen. Die Seite schlägt dafür nichts vor.",
+ "You applied the proposal {0} and took it back {1}. It is not made again until 30 days have passed, the radio settings change, or you hear half or twice as many repeaters directly.": "Du hast den Vorschlag {0} übernommen und wieder zurückgenommen ({1}). Er wird erst wieder gemacht, wenn 30 Tage vergangen sind, sich die Funkeinstellungen ändern oder du halb oder doppelt so viele Repeater direkt hörst.",
+ "Allow proposals again": "Vorschläge wieder zulassen",
+ "Keep as it is": "So belassen",
+ "Then the page proposes nothing for this setting until you allow it again.": "Dann schlägt die Seite für diese Einstellung nichts vor, bis du es wieder zulässt.",
+ "A proposal you applied and took back is not made again until 30 days have passed, the radio settings change, or you hear half or twice as many repeaters directly.": "Ein Vorschlag, den du übernommen und zurückgenommen hast, wird erst wieder gemacht, wenn 30 Tage vergangen sind, sich die Funkeinstellungen ändern oder du halb oder doppelt so viele Repeater direkt hörst.",
+ "With “Keep as it is” you stop the proposals for a setting until you allow them again. This and what you took back are stored on the repeater, so every browser shows the same.": "Mit „So belassen“ stoppst du die Vorschläge für eine Einstellung, bis du sie wieder zulässt. Das und was du zurückgenommen hast, ist auf dem Repeater gespeichert, damit jeder Browser dasselbe zeigt."
 }

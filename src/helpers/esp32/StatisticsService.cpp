@@ -13,6 +13,7 @@
 #include <freertos/semphr.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/CommonCLI.h>
+#include <helpers/ImproveKeep.h>
 #include <helpers/NodeStatisticsV3.h>
 #include <helpers/NoiseMedian.h>
 #include <memory>
@@ -31,6 +32,7 @@ static const char* const FILES[2] = {"/stats_a.bin", "/stats_b.bin"};
 static Collector* s_c = NULL;
 static SemaphoreHandle_t s_mux = NULL;
 static FILESYSTEM* s_fs = NULL;
+static void keepLoad();   // the owner's decisions about proposals, further down
 
 static TaskHandle_t s_loop_task = NULL;
 static volatile bool s_save_asked = false;
@@ -124,6 +126,7 @@ bool begin(FILESYSTEM* fs, const uint8_t* pub_key) {
   if (!c || !s_mux) { free(c); Serial.println("Statistics: off, no memory"); return false; }
   c->clear();
   s_fs = fs;
+  keepLoad();
   const bool loaded = load(c, readFrom) || load(c, readV3);
   memcpy(c->self, pub_key, sizeof(c->self));
   s_last_save = millis();
@@ -368,6 +371,44 @@ bool savePending() { return s_save_asked; }
 
 static uint32_t timeNow() { Lock lock; return s_now + (millis() - s_now_ms) / 1000; }
 
+// ---- the owner's decisions about proposals (helpers/ImproveKeep.h) ----
+static const char* const KEEP_FILE = "/improve.keep";
+static ImproveKeep::Store s_keep;
+
+static void keepLoad() {
+  s_keep.clear();
+  if (!s_fs->exists(KEEP_FILE)) return;
+  File f = s_fs->open(KEEP_FILE, "r");
+  if (!f) return;
+  ImproveKeep::Store in;
+  const bool ok = f.read((uint8_t*)&in, sizeof(in)) == sizeof(in) && in.ok();
+  f.close();
+  if (ok) s_keep = in;
+}
+
+bool keepApply(const char* args) {
+  if (!s_c) return false;
+  ImproveKeep::Store now;
+  {
+    Lock lock;
+    if (!s_keep.apply(args, s_now + (millis() - s_now_ms) / 1000)) return false;
+    now = s_keep;
+  }
+  File f = s_fs->open(KEEP_FILE, "w", true);
+  if (!f) return false;
+  const bool ok = f.write((const uint8_t*)&now, sizeof(now)) == sizeof(now);
+  f.close();
+  return ok;
+}
+
+size_t keepJson(char* out, size_t max) {
+  if (!s_c) { if (max < 3) return 0; strcpy(out, "[]"); return 2; }
+  Lock lock;
+  return s_keep.json(out, max);
+}
+
+int keepCount() { if (!s_c) return 0; Lock lock; return s_keep.count(); }
+
 Reply::Reply(const char* part, uint32_t since) : _reader(new (std::nothrow) JsonReader(partOf(part), timeNow(), since)) {}
 
 size_t Reply::read(uint8_t* out, size_t max) { return _reader->read<Lock>(*s_c, (char*)out, max); }
@@ -381,8 +422,10 @@ void WebConfigServer::handleStatistics(AsyncWebServerRequest* req) {
   if (!checkAuth(req)) { req->send(401, "application/json", "{\"error\":\"auth\"}"); return; }
   if (!StatisticsService::available()) { req->send(503, "application/json", "{\"error\":\"statistics not available\"}"); return; }
   if (req->hasParam("part") && req->getParam("part")->value() == "setup") {   // settings that /api/config lacks; never a password itself
-    char text[320];
-    NodeStatistics::Writer w(text, sizeof(text) - 1);
+    const size_t kText = 1720;      // 320 for the settings, the rest for the owner's decisions (at most 24 * 52)
+    char* text = (char*)malloc(kText);
+    if (!text) { req->send(503); return; }
+    NodeStatistics::Writer w(text, kText - 1401);
     {
       using namespace NodeStatistics;
       xSemaphoreTake(_mux, portMAX_DELAY);
@@ -393,8 +436,16 @@ void WebConfigServer::handleStatistics(AsyncWebServerRequest* req) {
             ",\"watchdog\":", _obs->radio_watchdog_minutes, ",\"alerts\":", _obs->alert_enabled, "}");
       xSemaphoreGive(_mux);
     }
-    text[w.size()] = 0;
+    size_t n = w.size();            // ends with "}": the list goes in before it
+    if (n && text[n - 1] == '}') {
+      memcpy(text + n - 1, ",\"keep\":", 8);
+      size_t k = StatisticsService::keepJson(text + n + 7, kText - n - 9);
+      if (!k) { memcpy(text + n + 7, "[]", 2); k = 2; }
+      n += 7 + k; text[n++] = '}';
+    }
+    text[n] = 0;
     req->send(200, "application/json", text);
+    free(text);
     return;
   }
   if (req->hasParam("part")) {                       // backup and restore

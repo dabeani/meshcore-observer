@@ -782,6 +782,21 @@ Shown with the help of the measurements in https://github.com/beala/lr2021-re.
 
 ---
 
+#### What the owner decided about the proposals of the Improve view (repeater with the Statistics tab)
+**Usage:**
+- `get improve.keep`
+- `set improve.keep <id> <kind> [value] [repeaters] [radio]`
+
+**Parameters:**
+- `id`: the short name of a proposal of the Statistics tab's Improve view, such as `txd` for `txdelay` (lower-case letters and digits, at most 7)
+- `kind`: `1` keep the setting as it is, the page proposes nothing for it; `2` the proposal was applied and taken back, the same value is not proposed again; `0` remove the entry
+- `value`: with `2`, the value that was tried
+- `repeaters`, `radio`: with `2`, how many repeaters were heard directly and a check number of the radio settings, by which the page lets the entry expire
+
+**Note:** Written by the web page ("Keep as it is", "Undo", "Allow proposals again"); there is rarely a reason to type it. Up to 24 entries are kept in a file of their own and survive restarts. The command changes no setting of the node.
+
+---
+
 #### View the coding rates of the received packets (repeater with the Statistics tab)
 **Usage:**
 - `get rx.cr`

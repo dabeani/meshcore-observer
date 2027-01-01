@@ -1307,8 +1307,9 @@ function advice(){
   if(dn2.length)add("warn","run","mq",T("{0} MQTT server is not connected|{0} MQTT servers are not connected",dn2.length),dn2.map(function(x){return x.n+" ("+x.name+")"}).join(", "),{plus:T("Check address, port and login."),tab:"mqtt",label:mqttTab});else if(ms.length)ok("run",T("All MQTT servers are connected"));
   if(U.watchdog===0)add("tip","run","dog",T("Nothing wakes up a stuck receiver"),T("radio.watchdog is off."),{plus:T("With it, the receiver is started again when the radio has reported nothing for 5 minutes. The node itself keeps running, so a quiet place does no harm."),set:"set radio.watchdog 5",undo:"set radio.watchdog 0"});else ok("run",T("A silent receiver is started again after {0} minute|A silent receiver is started again after {0} minutes",U.watchdog));
   o=o.filter(function(x){return!(x.id in LOCK&&locked(LOCK[x.id]))});
+  var held={};o=o.filter(function(x){var h=holdOf(x);if(h)held[x.id]=h;return!h});
   var k={warn:0,tip:1,info:2};
-  return{list:o.map(function(x,i){return[x,i]}).sort(function(x,y){return k[x[0].l]-k[y[0].l]||x[1]-y[1]}).map(function(x){return x[0]}),good:good};
+  return{list:o.map(function(x,i){return[x,i]}).sort(function(x,y){return k[x[0].l]-k[y[0].l]||x[1]-y[1]}).map(function(x){return x[0]}),good:good,held:held};
 }
 /* ---- every setting: what it is now, what the page would set, and on what that rests ----
    The proposals themselves are the tips of advice(); this table only lists them next to all other
@@ -1322,12 +1323,26 @@ function locked(k){
   var x=(L.changes||[]).filter(function(y){return y[1]===k})[0];if(!x)return false;
   var age=nowS()-x[0],n=0;if(age<86400)return true;if(age>604800||!st.cfg.radio.repeat)return false;
   var m=less(countsNow(),counts(x[4]));Object.keys(m).forEach(function(f){n+=m[f][0]});return n<50}
+/* The owner's decisions, kept on the node (src/helpers/ImproveKeep.h): U.keep = [[tip,kind,time,value,repeaters,radio],...].
+   kind 1 = "keep as it is": no proposal until allowed again. kind 2 = this value was applied and taken back:
+   not proposed again until 30 days passed, the radio settings changed, or half or twice as many repeaters are heard. */
+function radioSum(){var c=st.cfg.radio,t=[c.freq,c.bw,c.sf,c.cr].join(","),h=0,i;for(i=0;i<t.length;i++)h=h*31+t.charCodeAt(i)&65535;return h}
+function setTo(x){return x.set?x.set.replace(/^set \S+ /,""):""}
+function holdOf(x){
+  var e=(U.keep||[]).filter(function(y){return y[0]===x.id})[0];if(!e)return null;if(e[1]===1)return e;
+  if(e[1]!==2||setTo(x)!==e[3])return null;
+  var a=Math.max(1,e[4]),b=Math.max(1,neighbours());
+  return nowS()-e[2]>2592000||e[5]!==radioSum()||b>=2*a||2*b<=a?null:e}
+function keep(id,kind,value){
+  if(A.busy)return;A.busy="keep";drawImprove();
+  cli("set improve.keep "+id+" "+kind+(kind===2?" "+value+" "+Math.min(255,neighbours())+" "+radioSum():"")).then(function(){return part("setup").then(function(u){U=u})})
+    .catch(function(e){toast(T("Not changed:")+" "+e.message)}).then(function(){A.busy="";if(on&&view==="improve")drawImprove()})}
 function settingRows(a){
   var c=st.cfg.radio,by={},oo=function(v){return v==null?"—":v?T("on"):T("off")},no=T("No proposal:")+" ";
   a.list.forEach(function(x){by[x.id]=x});
   // group, command, now, standard, basis, tip, rule, logged setting, only when repeating
   function row(g,cmd,now,std,b,id,rule,k,rp){var x=id&&by[id]||null,v=x&&x.set&&b<4?x.set.replace(/^set \S+ /,""):"";
-    return{g:g,cmd:cmd,now:now,std:std,b:b,id:id,x:x,rule:rule,lock:k>=0&&locked(k),off:rp&&!c.repeat,to:v==="on"||v==="off"?oo(v==="on"):lc(v)}}
+    return{g:g,cmd:cmd,now:now,std:std,b:b,id:id,x:x,rule:rule,hold:id&&(a.held[id]||(U.keep||[]).filter(function(y){return y[0]===id&&y[1]===1})[0])||null,lock:k>=0&&locked(k),off:rp&&!c.repeat,to:v==="on"||v==="off"?oo(v==="on"):lc(v)}}
   return[
     row(0,"txdelay",lc(c.txdelay),lc(.5),0,"txd",T("Changed only toward {0}: when the pause is below {1} and you hear more than one repeater, or when it is {2} or more and others were faster for most packets. The published tables for this value contradict each other, and none of them is measured.",lc(.5),lc(.3),lc(.8)),0,1),
     row(0,"direct.txdelay",lc(U.direct_txdelay),lc(.3),3,"dtx",T("Set back to {0} when it is above 1. Only one repeater passes a direct packet on at each hop, so a long pause gains nothing.",lc(.3)),-1,1),
@@ -1357,7 +1372,8 @@ function drawSettings(a){
   put("advset",'<div class="sx-c w" style="margin-top:12px"><h4>'+T("All settings, and what this page would change")+'</h4><div class="sub">'+T("Tap a setting to read its rule.")+'</div><div style="overflow-x:auto"><table>'
     +thead([T("Setting"),T("Now"),T("Standard"),T("Proposal"),T("Based on"),T("State")])
     +rows.map(function(r){var id="s:"+r.cmd,op=A.open===id,x=r.x,can=x&&x.set&&r.b<4&&!r.lock,
-      state=r.lock?T("being measured"):r.off?T("not used: repeating is off"):can?T("proposal"):x?T("note"):r.id?T("fine"):"—",
+      dis=A.busy?" disabled":"",
+      state=r.lock?T("being measured"):r.hold?r.hold[1]===1?T("kept by you"):T("undone by you"):r.off?T("not used: repeating is off"):can?T("proposal"):x?T("note"):r.id?T("fine"):"—",
       h=(r.g!==g?'<tr><th colspan="6" style="text-align:left;padding-top:12px;color:#8fa3bd">'+T(SGROUPS[g=r.g])+"</th></tr>":"")
         +'<tr data-adv="'+id+'" style="cursor:pointer" aria-expanded="'+op+'"><td><code>'+r.cmd+"</code></td><td>"+esc(r.now)+"</td><td>"+esc(r.std)+"</td><td>"+(can?"<b>"+esc(r.to)+"</b>":r.lock?"—":T("keep"))+"</td><td>"+T(BASIS[r.b])+"</td><td>"+(can?'<span class="sx-tag" style="border-color:#338ced">'+state+"</span>":state)+"</td></tr>";
       if(op)h+='<tr><td colspan="6"><div class="sx-more" style="padding-left:6px"><p>'+esc(r.rule)+"</p>"
@@ -1365,13 +1381,20 @@ function drawSettings(a){
         +(x&&!r.lock?"<p><b>"+esc(x.t)+"</b> "+esc(x.why)+"</p>"+(can&&x.care?'<p class="care"><b>'+T("Keep in mind:")+"</b> "+esc(x.care)+"</p>":""):"")
         +(can?"<p><code>"+esc(x.set)+"</code></p>"+(A.err&&A.ask===x.id?'<p class="care"><b>'+T("Not changed:")+"</b> "+esc(A.err)+"</p>":"")
           +'<div class="sx-bar">'+(A.ask===x.id&&!A.err?'<button class="sx-btn go" data-yes="'+x.id+'"'+(A.busy?" disabled":"")+">"+(A.busy?T("Changing…"):T("Yes, change it now"))+'</button><button class="sx-btn" data-no="1">'+T("Cancel")+"</button>":'<button class="sx-btn" data-ask="'+x.id+'">'+T("Apply this")+"</button>")+"</div>":"")
+        +(r.hold?"<p>"+(r.hold[1]===1?T("You chose to keep this as it is. The page proposes nothing for it.")
+            :T("You applied the proposal {0} and took it back {1}. It is not made again until 30 days have passed, the radio settings change, or you hear half or twice as many repeaters directly.","<code>"+esc(r.hold[3])+"</code>",ago(r.hold[2])))
+            +'</p><div class="sx-bar"><button class="sx-btn" data-keep="'+r.id+':0"'+dis+">"+T("Allow proposals again")+"</button></div>"
+          :r.id&&!r.lock?'<div class="sx-bar"><button class="sx-btn" data-keep="'+r.id+':1"'+dis+">"+T("Keep as it is")+'</button></div><p class="sub" style="margin:6px 0 0">'+T("Then the page proposes nothing for this setting until you allow it again.")+"</p>":"")
         +"</div></td></tr>";
       return h}).join("")+"</table></div></div>"
-    +'<div class="sx-c w" style="margin-top:12px"><h4>'+T("How this page decides")+'</h4><div class="sx-more" style="padding:6px 0 0"><p>1. '+T("Every proposal comes from a fixed rule. Tap a setting in the table to read its rule and what it rests on.")+"</p><p>2. "
-    +T("Each rule points one way only, toward one value. The page never proposes the opposite later, so following it cannot go back and forth.")+"</p><p>3. "
-    +T("After you change {0}, the page proposes nothing for that setting until a full day and 50 repeated packets are in.","<code>txdelay</code>, <code>rxdelay</code>, <code>cad</code>, <code>radio.rxgain</code>")+"</p><p>4. "
-    +T("Where meshes only follow a habit and nobody has measured it, the table says so. What must be the same for everybody in your mesh gets no proposal.")+"</p><p>5. "
-    +T("Nothing is changed unless you confirm it, and every change made here can be undone here.")+"</p></div></div>");
+    +'<div class="sx-c w" style="margin-top:12px"><h4>'+T("How this page decides")+'</h4><div class="sx-more" style="padding:6px 0 0">'+[
+      T("Every proposal comes from a fixed rule. Tap a setting in the table to read its rule and what it rests on."),
+      T("Each rule points one way only, toward one value. The page never proposes the opposite later, so following it cannot go back and forth."),
+      T("After you change {0}, the page proposes nothing for that setting until a full day and 50 repeated packets are in.","<code>txdelay</code>, <code>rxdelay</code>, <code>cad</code>, <code>radio.rxgain</code>"),
+      T("A proposal you applied and took back is not made again until 30 days have passed, the radio settings change, or you hear half or twice as many repeaters directly."),
+      T("With “Keep as it is” you stop the proposals for a setting until you allow them again. This and what you took back are stored on the repeater, so every browser shows the same."),
+      T("Where meshes only follow a habit and nobody has measured it, the table says so. What must be the same for everybody in your mesh gets no proposal."),
+      T("Nothing is changed unless you confirm it, and every change made here can be undone here.")].map(function(t,i){return"<p>"+(i+1)+". "+t+"</p>"}).join("")+"</div></div>");
 }
 function advCount(a){return a?a.list.filter(function(x){return x.l!=="info"}).length:0}
 function drawImprove(){
@@ -1405,10 +1428,12 @@ function cli(cmd){
   function send(k){return post("/api/cli",{reqid:id,cmds:[cmd]}).catch(function(e){if(e&&e.status===409&&e.reqid!==id&&k<25)return new Promise(function(f){setTimeout(f,100+Math.random()*400)}).then(function(){return send(k+1)});throw e})}
   return send(0).then(wait);
 }
-function change(cmd,undo,at){
+// id: the tip this change applies. gone = [tip, value]: this change takes that value back, which the node then remembers.
+function change(cmd,undo,at,id,gone){
   if(A.busy)return;A.busy=cmd;A.err="";drawImprove();
   cli(cmd).then(function(){
-    if(at==null)A.undo.push([cmd,undo]);else A.undo.splice(at,1);
+    if(at==null)A.undo.push([cmd,undo,id||""]);else A.undo.splice(at,1);
+    if(gone&&gone[0]&&/^[A-Za-z0-9.,-]{1,11}$/.test(gone[1]))cli("set improve.keep "+gone[0]+" 2 "+gone[1]+" "+Math.min(255,neighbours())+" "+radioSum()).catch(function(){});
     try{sessionStorage.setItem("sx-undo",JSON.stringify(A.undo))}catch(e){}
     A.ask=A.open="";toast(at==null?T("Changed"):T("Changed back"));
     U=null;loadConfigSoft();return part("setup").then(function(u){U=u});
@@ -1659,7 +1684,7 @@ function init(){
   root=$("#t-statistics");
   tipEl=document.createElement("div");tipEl.className="sx-tip";document.body.appendChild(tipEl);
   root.addEventListener("click",function(e){
-    var b=e.target.closest("[data-v],[data-s],tr[data-k],[data-t],[data-sf],[data-links],[data-radar],[data-close],[data-flow],[data-adv],[data-ask],[data-yes],[data-no],[data-undo],[data-back],[data-tab],[data-band],[data-hold],[data-smart],[data-smartask],[data-bak]");if(!b)return;var d=b.dataset;
+    var b=e.target.closest("[data-v],[data-s],tr[data-k],[data-t],[data-sf],[data-links],[data-radar],[data-close],[data-flow],[data-adv],[data-keep],[data-ask],[data-yes],[data-no],[data-undo],[data-back],[data-tab],[data-band],[data-hold],[data-smart],[data-smartask],[data-bak]");if(!b)return;var d=b.dataset;
     if(d.v)go(d.v);
     else if(d.sf){F=+d.sf;tip("");G.hot=G.sel=null;G.pulses=[];M.pulses=[];draw()}
     else if(d.flow){var fl=flowList().filter(function(x){return x[0]===+d.flow})[0];if(fl){pickFlow(fl,1);drawReplay();if(innerWidth<=900)q("#sx-rtitle").scrollIntoView({behavior:calm?"auto":"smooth",block:"start"})}}
@@ -1671,9 +1696,10 @@ function init(){
     else if(d.adv){A.open=A.open===d.adv?"":d.adv;A.ask=A.err="";drawImprove()}
     else if(d.ask){A.ask=d.ask;A.err="";drawImprove()}
     else if(d.no){A.ask=A.err="";drawImprove()}
-    else if(d.yes){var ad=advice(),x=ad&&ad.list.filter(function(y){return y.id===d.yes})[0];if(x)change(x.set,x.undo)}
-    else if(d.back){var bk=(L.changes||[])[0];if(bk)change("set "+SET[bk[1]]+" "+setVal(bk[1],bk[2]),"set "+SET[bk[1]]+" "+setVal(bk[1],bk[3]))}
-    else if(d.undo){var un=A.undo[+d.undo];if(un)change(un[1],"",+d.undo)}
+    else if(d.yes){var ad=advice(),x=ad&&ad.list.filter(function(y){return y.id===d.yes})[0];if(x)change(x.set,x.undo,null,x.id)}
+    else if(d.keep){var kp=d.keep.split(":");keep(kp[0],+kp[1])}
+    else if(d.back){var bk=(L.changes||[])[0];if(bk)change("set "+SET[bk[1]]+" "+setVal(bk[1],bk[2]),"set "+SET[bk[1]]+" "+setVal(bk[1],bk[3]),null,"",[Object.keys(LOCK).filter(function(i){return LOCK[i]===bk[1]})[0],setVal(bk[1],bk[3])])}
+    else if(d.undo){var un=A.undo[+d.undo];if(un)change(un[1],"",+d.undo,"",[un[2],un[0].replace(/^set \S+ /,"")])}
     else if(d.tab)$('#tabs button[data-t="'+d.tab+'"]').click();
     else if(d.smart)smartSet("ha.key",d.smart);
     else if(d.smartask!=null){B.ask=d.smartask;drawSmart()}

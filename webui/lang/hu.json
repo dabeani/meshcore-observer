@@ -959,5 +959,14 @@
  "Each rule points one way only, toward one value. The page never proposes the opposite later, so following it cannot go back and forth.": "Minden szabály csak egy irányba mutat, egy érték felé. Az oldal később soha nem javasolja az ellenkezőjét, így a követése nem vezethet ide-oda váltogatáshoz.",
  "After you change {0}, the page proposes nothing for that setting until a full day and 50 repeated packets are in.": "Miután megváltoztattad ezek egyikét: {0}, az oldal semmit sem javasol arra a beállításra, amíg egy teljes nap és 50 ismételt csomag össze nem gyűlik.",
  "Where meshes only follow a habit and nobody has measured it, the table says so. What must be the same for everybody in your mesh gets no proposal.": "Ahol a hálózatok csak szokást követnek, és senki sem mérte meg, azt a táblázat megmondja. Ami a hálózatodban mindenkinél azonos kell legyen, arra nincs javaslat.",
- "Nothing is changed unless you confirm it, and every change made here can be undone here.": "Semmi sem változik, amíg meg nem erősíted, és minden itt végzett módosítás itt vissza is vonható."
+ "Nothing is changed unless you confirm it, and every change made here can be undone here.": "Semmi sem változik, amíg meg nem erősíted, és minden itt végzett módosítás itt vissza is vonható.",
+ "kept by you": "általad megtartva",
+ "undone by you": "általad visszavonva",
+ "You chose to keep this as it is. The page proposes nothing for it.": "Úgy döntöttél, hogy ez így marad. Az oldal semmit sem javasol rá.",
+ "You applied the proposal {0} and took it back {1}. It is not made again until 30 days have passed, the radio settings change, or you hear half or twice as many repeaters directly.": "A(z) {0} javaslatot alkalmaztad, majd visszavontad ({1}). Csak akkor jelenik meg újra, ha eltelt 30 nap, megváltoznak a rádióbeállítások, vagy feleannyi, illetve kétszer annyi átjátszót hallasz közvetlenül.",
+ "Allow proposals again": "Javaslatok engedélyezése újra",
+ "Keep as it is": "Maradjon így",
+ "Then the page proposes nothing for this setting until you allow it again.": "Ezután az oldal semmit sem javasol erre a beállításra, amíg újra nem engedélyezed.",
+ "A proposal you applied and took back is not made again until 30 days have passed, the radio settings change, or you hear half or twice as many repeaters directly.": "Az a javaslat, amelyet alkalmaztál, majd visszavontál, csak akkor jelenik meg újra, ha eltelt 30 nap, megváltoznak a rádióbeállítások, vagy feleannyi, illetve kétszer annyi átjátszót hallasz közvetlenül.",
+ "With “Keep as it is” you stop the proposals for a setting until you allow them again. This and what you took back are stored on the repeater, so every browser shows the same.": "A „Maradjon így” gombbal leállítod egy beállítás javaslatait, amíg újra nem engedélyezed őket. Ez és amit visszavontál, az átjátszón tárolódik, így minden böngésző ugyanazt mutatja."
 }

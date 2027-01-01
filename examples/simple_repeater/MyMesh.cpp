@@ -2112,6 +2112,14 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   }
 #endif
 #ifdef WITH_STATISTICS
+  if (strncmp(command, "set improve.keep ", 17) == 0) {   // the owner's decision about a proposal of the Improve view, see helpers/ImproveKeep.h
+    strcpy(reply, StatisticsService::keepApply(command + 17) ? "> OK" : "> Error: use ID KIND [VALUE [REPEATERS [RADIO]]], KIND 0 none, 1 keep, 2 undone");
+    return;
+  }
+  if (strcmp(command, "get improve.keep") == 0) {
+    snprintf(reply, 150, "> %d of the page's proposals are held back by the owner", StatisticsService::keepCount());
+    return;
+  }
   if (strcmp(command, "get rx.cr") == 0) {       // see helpers/RxTiming.h
     strcpy(reply, "> ");
     radio_driver.rxTiming.format(reply + 2, 155);

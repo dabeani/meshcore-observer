@@ -12,6 +12,12 @@ The version is set in [src/helpers/ObserverVersion.h](src/helpers/ObserverVersio
 
 **Legend:** **New** = new capability · **Fix** = bug fix · **Improvement** = enhancement to existing behavior · **Internal** = under the hood · **Docs** = documentation · **Build** = build system.
 
+## v1.19.3.24 — 2027-01-01
+
+- **New** — Improve view: "Keep as it is". Every setting in the table that the page can make a proposal for has this button; the page then proposes nothing for it until "Allow proposals again" is pressed. For values that are set on purpose.
+- **New** — Improve view: a proposal that was applied and taken back with "Undo" is not made again. It comes back only when 30 days have passed, the radio settings changed, or half or twice as many repeaters are heard directly; the table shows it as "undone by you" and tells why.
+- **New** — Both are stored on the repeater in a small file of their own (`/improve.keep`, at most 24 entries), so every browser and Home Assistant show the same. `set improve.keep ID KIND [VALUE [REPEATERS [RADIO]]]` and `get improve.keep` are what the page uses.
+
 ## v1.19.3.23 — 2027-01-01
 
 - **New** — Statistics tab, Improve view: a table of all settings that shape how the repeater serves the mesh (21 commands in the groups timing, hops and adverts, radio and sending). Each row shows the value now, the standard value, what the page would set, what that rests on (measured here, the law, seen in your mesh, usual practice without measurements, agreed in your mesh, your decision) and its state. A tap opens the rule in one sentence and, where there is a proposal, the button to apply it.

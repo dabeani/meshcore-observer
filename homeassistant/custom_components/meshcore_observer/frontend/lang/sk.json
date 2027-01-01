@@ -959,5 +959,14 @@
  "Each rule points one way only, toward one value. The page never proposes the opposite later, so following it cannot go back and forth.": "Každé pravidlo ukazuje len jedným smerom, k jednej hodnote. Stránka neskôr nikdy nenavrhne opak, takže sa pri jej nasledovaní nedá chodiť tam a späť.",
  "After you change {0}, the page proposes nothing for that setting until a full day and 50 repeated packets are in.": "Po zmene {0} stránka pre toto nastavenie nič nenavrhne, kým neuplynie celý deň a nezopakuje sa 50 paketov.",
  "Where meshes only follow a habit and nobody has measured it, the table says so. What must be the same for everybody in your mesh gets no proposal.": "Kde siete len nasledujú zvyk a nikto to nemeral, tabuľka to povie. Čo musí byť u všetkých vo vašej sieti rovnaké, nedostane návrh.",
- "Nothing is changed unless you confirm it, and every change made here can be undone here.": "Nič sa nezmení, kým to nepotvrdíte, a každú zmenu urobenú tu možno tu vrátiť späť."
+ "Nothing is changed unless you confirm it, and every change made here can be undone here.": "Nič sa nezmení, kým to nepotvrdíte, a každú zmenu urobenú tu možno tu vrátiť späť.",
+ "kept by you": "ponechané vami",
+ "undone by you": "vrátené vami",
+ "You chose to keep this as it is. The page proposes nothing for it.": "Rozhodli ste sa ponechať to tak, ako je. Stránka preň nič nenavrhuje.",
+ "You applied the proposal {0} and took it back {1}. It is not made again until 30 days have passed, the radio settings change, or you hear half or twice as many repeaters directly.": "Návrh {0} ste použili a vrátili späť ({1}). Znova sa objaví až po 30 dňoch, po zmene nastavení rádia, alebo keď budete priamo počuť polovicu či dvojnásobok opakovačov.",
+ "Allow proposals again": "Znova povoliť návrhy",
+ "Keep as it is": "Ponechať tak",
+ "Then the page proposes nothing for this setting until you allow it again.": "Potom stránka pre toto nastavenie nič nenavrhne, kým to znova nepovolíte.",
+ "A proposal you applied and took back is not made again until 30 days have passed, the radio settings change, or you hear half or twice as many repeaters directly.": "Návrh, ktorý ste použili a vrátili späť, sa znova objaví až po 30 dňoch, po zmene nastavení rádia, alebo keď budete priamo počuť polovicu či dvojnásobok opakovačov.",
+ "With “Keep as it is” you stop the proposals for a setting until you allow them again. This and what you took back are stored on the repeater, so every browser shows the same.": "Tlačidlom „Ponechať tak“ zastavíte návrhy pre nastavenie, kým ich znova nepovolíte. Toto aj to, čo ste vrátili späť, je uložené v opakovači, takže každý prehliadač ukazuje to isté."
 }
