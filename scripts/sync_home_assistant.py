@@ -22,5 +22,6 @@ if __name__ == "__main__":
         target = os.path.join(sys.argv[1], "custom_components", "meshcore_observer")
         shutil.rmtree(target, ignore_errors=True)
         shutil.copytree(SOURCE, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        shutil.copyfile(os.path.join(ROOT, "homeassistant", "README.md"), os.path.join(sys.argv[1], "README.md"))
+        for name in ("README.md", "CHANGELOG.md"):
+            shutil.copyfile(os.path.join(ROOT, "homeassistant", name), os.path.join(sys.argv[1], name))
         shutil.copytree(os.path.join(ROOT, "homeassistant", "images"), os.path.join(sys.argv[1], "images"), dirs_exist_ok=True)

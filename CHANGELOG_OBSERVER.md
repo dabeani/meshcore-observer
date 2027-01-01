@@ -16,7 +16,7 @@ The version is set in [src/helpers/ObserverVersion.h](src/helpers/ObserverVersio
 
 - **New** — Improve view: "Keep as it is". Every setting in the table that the page can make a proposal for has this button; the page then proposes nothing for it until "Allow proposals again" is pressed. For values that are set on purpose.
 - **New** — Improve view: a proposal that was applied and taken back with "Undo" is not made again. It comes back only when 30 days have passed, the radio settings changed, or half or twice as many repeaters are heard directly; the table shows it as "undone by you" and tells why.
-- **New** — Both are stored on the repeater in a small file of their own (`/improve.keep`, at most 24 entries), so every browser and Home Assistant show the same. `set improve.keep ID KIND [VALUE [REPEATERS [RADIO]]]` and `get improve.keep` are what the page uses.
+- **New** — Both are stored on the repeater in a small file of their own (`/improve.keep`, at most 24 entries), so every browser shows the same. `set improve.keep ID KIND [VALUE [REPEATERS [RADIO]]]` and `get improve.keep` are what the page uses.
 
 ## v1.19.3.23 — 2027-01-01
 
@@ -26,7 +26,7 @@ The version is set in [src/helpers/ObserverVersion.h](src/helpers/ObserverVersio
 
 ## v1.19.3.22 — 2027-01-01
 
-- **Improvement** — Statistics tab, Improve view: one "Did it help?" card per setting. A setting that was switched several times, such as `cad` on, off and on again, got a card for each switch, which read like a fault that keeps coming back. Only the newest change of a setting is judged now. Home Assistant panel the same.
+- **Improvement** — Statistics tab, Improve view: one "Did it help?" card per setting. A setting that was switched several times, such as `cad` on, off and on again, got a card for each switch, which read like a fault that keeps coming back. Only the newest change of a setting is judged now.
 
 ## v1.19.3.21 — 2027-01-01
 
