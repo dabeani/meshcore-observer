@@ -902,5 +902,10 @@
  "This radio has one length of packet start for all spreading factors": "Toto rádio má jednu dĺžku začiatku paketu pre všetky faktory rozprestretia",
  "You receive {0} as well. MeshCore nodes send a shorter packet start from SF9 on (16 instead of 32 symbols), and this radio chip listens for one length only. Measurements by others on this chip show lost packets when the two differ.": "Prijímate aj {0}. Uzly MeshCore posielajú od SF9 kratší začiatok paketu (16 namiesto 32 symbolov) a tento rádiový čip počúva len jednu dĺžku. Merania iných na tomto čipe ukazujú stratené pakety, keď sa tieto dve líšia.",
  "Compare the failed receptions per SF on the Radio page. This is a note, not a measured fault of your node.": "Porovnajte neúspešné príjmy podľa SF na stránke „Rádio“. Toto je poznámka, nie nameraná chyba vášho uzla.",
- "See the failed receptions": "Pozrieť neúspešné príjmy"
+ "See the failed receptions": "Pozrieť neúspešné príjmy",
+ "Noise now, {0} MHz": "Šum teraz, {0} MHz",
+ "Noise now": "Šum teraz",
+ "{0} dBm steadied over 5 minutes": "{0} dBm vyhladené za 5 minút",
+ "Noise now, 2.4 GHz": "Šum teraz, 2,4 GHz",
+ "strongest signal there just now: {0} dBm": "najsilnejší signál tam práve teraz: {0} dBm"
 }

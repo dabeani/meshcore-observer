@@ -12,6 +12,12 @@ The version is set in [src/helpers/ObserverVersion.h](src/helpers/ObserverVersio
 
 **Legend:** **New** = new capability · **Fix** = bug fix · **Improvement** = enhancement to existing behavior · **Internal** = under the hood · **Docs** = documentation · **Build** = build system.
 
+## v1.19.3.21 — 2027-01-01
+
+- **New** — Statistics tab, Radio view: the noise of this moment as tiles at the top. "Noise now, 869.618 MHz" is the noise floor on the node's own channel, refreshed with every reading of the page, with the value steadied over 5 minutes below it. On LR2021 boards a second tile shows the noise at 2.4 GHz, the chip's other band, and the strongest signal seen there.
+- **New** — LR2021: the 2.4 GHz noise is measured only while the Radio view is open (web page or Home Assistant panel). Every two seconds the radio leaves its channel for about 11 ms, a third of the preamble of the shortest packets here, and reads the level in the middle of Wi-Fi channel 1, 6 or 11 in turn; the lowest of the latest six readings is shown as the noise. `get chip.band` does one such look at each of the three and tells how long the radio was away.
+- **Fix** — Boards that cannot measure them showed empty values: a "Radio chip 0.0 °C" tile on SX1262 boards since v1.19.3.19, and "This node itself is +0 Hz off its set frequency … over 0 hours" since v1.19.3.20 on every board until the measurement was there. The "not known" markers were wiped when the statistics were set up. Home Assistant showed the same 0.0 °C.
+
 ## v1.19.3.20 — 2027-01-01
 
 - **New** — Version numbers of this firmware: `v1.19.X.Y`, with the MeshCore version, the build of the upstream observer firmware and the number of this firmware on top of it. `ver`, the web page and Home Assistant show it. This changelog lists every version.

@@ -12,6 +12,11 @@ namespace SpectrumService {
 
 void loop(RadioLibWrapper& radio);   // main loop: measures the next few frequencies
 
+// The radio's second band (helpers/BandNoise.h): measured while somebody asks.
+void watchSecondBand();
+// One look at each of its frequencies right now, as text, for `get chip.band`. max about 150.
+void secondBandNow(RadioLibWrapper& radio, char* out, size_t max);
+
 }  // namespace SpectrumService
 
 #endif

@@ -7,6 +7,8 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <helpers/Spectrum.h>
+#include <helpers/BandNoise.h>
+#include "StatisticsService.h"
 #include <memory>
 #include <new>
 
@@ -34,7 +36,47 @@ static void stop() {
   delete s_scan; s_scan = NULL;
 }
 
+// ---- the second band (helpers/BandNoise.h) ----
+static BandNoise::Other s_other;
+static volatile bool s_other_wanted = false;
+static volatile uint32_t s_other_asked = 0;
+static bool s_other_shown = false;
+
+void watchSecondBand() { s_other_asked = millis(); s_other_wanted = true; }
+
+static void secondBand(RadioLibWrapper& radio) {
+  if (!s_other_wanted) return;
+  const uint32_t ms = millis();
+  if (!radio.hasSecondBand() || ((uint32_t)(ms - s_other_asked) > BandNoise::kStopAfterMs && (int32_t)(ms - s_other_asked) > 0)) {
+    s_other_wanted = false;
+    s_other.clear();
+    if (s_other_shown) { StatisticsService::setNoiseSecondBand(false, 0, 0); s_other_shown = false; }
+    return;
+  }
+  const uint32_t hz = s_other.due(ms);
+  if (!hz || s_wanted || radio.listening() != 1) return;   // not while the Spectrum view measures, or a packet arrives
+  int8_t dbm = 0;
+  if (radio.peek(hz, 0, 1, &dbm, 50)) s_other.measured(dbm, millis()); else s_other.failed(millis());
+  int floor, peak;
+  if (s_other.values(floor, peak)) { StatisticsService::setNoiseSecondBand(true, floor, peak); s_other_shown = true; }
+}
+
+void secondBandNow(RadioLibWrapper& radio, char* out, size_t max) {
+  if (!radio.hasSecondBand()) { snprintf(out, max, "this radio has one band only"); return; }
+  if (radio.listening() != 1) { snprintf(out, max, "busy, try again"); return; }
+  size_t at = 0;
+  for (int i = 0; i < BandNoise::kPoints && at < max; i++) {
+    int8_t dbm = 0;
+    const uint32_t us = micros();
+    const bool ok = radio.peek(BandNoise::Other::hz(i), 0, 1, &dbm, 50);
+    const uint32_t took = micros() - us;
+    at += snprintf(out + at, max - at, ok ? "%s%u MHz %d dBm, away %u us" : "%s%u MHz failed, away %u us", i ? "; " : "",
+                   (unsigned)(BandNoise::Other::hz(i) / 1000000UL), ok ? (int)dbm : (int)took, (unsigned)took);
+  }
+}
+
 void loop(RadioLibWrapper& radio) {
+  secondBand(radio);
   if (!s_wanted) return;
   uint32_t ms = millis();
   if ((uint32_t)(ms - s_asked) > STOP_AFTER_MS && (int32_t)(ms - s_asked) > 0) { stop(); return; }

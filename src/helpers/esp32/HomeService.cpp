@@ -6,6 +6,7 @@
 
 #include "HomeService.h"
 #include "StatisticsService.h"
+#include "SpectrumService.h"
 
 #include <Arduino.h>
 #include <ESPAsyncWebServer.h>
@@ -284,6 +285,7 @@ static void handleGet(AsyncWebServerRequest* req) {
   const String part = param(req, "part");
   if (part == "live" || part == "nodes" || part == "history" || part == "flows") {
     if (!StatisticsService::available()) { req->send(503, "application/json", "{\"error\":\"statistics not available\"}"); return; }
+    if (req->hasParam("bands")) SpectrumService::watchSecondBand();   // the panel's Radio view is open: helpers/BandNoise.h
     auto reply = std::make_shared<StatisticsService::Reply>(part.c_str(), strtoul(param(req, "since").c_str(), NULL, 10));
     if (!reply->ok()) { req->send(503, "application/json", "{\"error\":\"no memory\"}"); return; }
     req->send(req->beginChunkedResponse("application/json",

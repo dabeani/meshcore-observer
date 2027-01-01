@@ -340,7 +340,7 @@ var LAYOUT={
   map:function(){return'<div class="sx-c w"><div class="sx-bar" id="sx-mapbar"></div><div class="sx-map"><canvas id="sx-mapc"></canvas><div class="sx-zoom"><button data-z="1" aria-label="'+T("Zoom in")+'">+</button><button data-z="-1" aria-label="'+T("Zoom out")+'">−</button><button data-z="0" aria-label="'+T("Show all nodes")+'">⤢</button></div><div id="sx-info"></div><div class="sx-att" id="sx-att"></div></div><div class="sub" id="sx-mapnote" style="margin:10px 0 0"></div></div>'},
   traffic:function(){return'<div class="sx-grid">'+card("t24",T("Received packets, last 24 hours"),T("By spreading factor"),"w")+card("heat",T("The last 7 days"),T("Received packets per hour"),"w")+card("week",T("A typical week"),T("When it is usually busy"),"w")
     +card("types",T("Packet types"),T("All received packets"))+card("hops",T("How far packets travelled"),T("Relays passed before reaching this node (flood packets)"))+card("mix",T("Traffic mix"),T("Since the statistics began"),"w")+"</div>"},
-  radio:function(){return'<div class="sx-grid">'+card("air",T("Airtime"),T("Share of time spent sending and receiving"))+card("noise",T("Noise floor"),T("Lower is better"))
+  radio:function(){return'<div class="sx-tiles" id="sx-rtiles"></div><div class="sx-grid">'+card("air",T("Airtime"),T("Share of time spent sending and receiving"))+card("noise",T("Noise floor"),T("Lower is better"))
     +card("fail",T("Failed receptions, last 24 hours"),T("Packets whose start was understood, but not the rest"),"w sx-hide")+card("fweek",T("Share of failed receptions, last 7 days"),T("Per hour, of all packets that began"),"w sx-hide")
     +card("scatter",T("Signal of recent packets"),T("RSSI and SNR of each packet"))+card("comp",T("Range by direction"),T("How far you hear without a relay in between"))+card("hist",T("Signal quality"),T("Received packets by SNR"))+card("asnr",T("Average SNR"),T("Last 24 hours"))
     +card("gain",T("Receiver gain"),T("How far the receiver turned itself up for each packet"),"sx-hide")+card("foff",T("Transmitters off frequency"),T("Compared with the middle of all nodes heard directly"),"sx-hide")+"</div>"},
@@ -835,6 +835,10 @@ function drawRadio(){
   function ln(id,series,opt){chart(id,sl.length>1?lines(id,series,TM,opt):empty(T("Not enough data yet. A value is stored every 5 minutes.")),[T("Time")].concat(series.map(function(s){return s.name})),TM.map(function(t,i){return[when(t)].concat(series.map(function(s){return s.vals[i]==null?null:opt.fmt(s.vals[i])}))}).reverse())}
   var air=function(ms){return ms/3000},all=sfOn(),many=sfAll().length>1;
   ln("air",[{name:many?T("Receiving, {0}",F?"SF"+F:T("all SFs")):T("Receiving"),color:F?SFC[F]:"#338ced",vals:col(8,function(x){return air(rowSum(x,2))})}].concat(H&&H.fail&&H.fail.length?[{name:T("Failed receptions (estimated)"),color:"#9887ef",vals:sl.map(function(s){return air(failAir(sl,s[0]))})}]:[]).concat([{name:T("Sending"),color:F?"#dbe4f0":"#e76624",vals:sl.map(function(s){var v=txAir(s);return v==null?null:air(v)})}]),{zero:1,fmt:function(v){return pc(v,v<10?1:0)}});
+  // The noise of this moment, per band the radio has. The 2.4 GHz one is measured only while this view is open.
+  var nn=L&&L.noise_now,nb=L&&L.noise_band2,nf=S&&S.noise;
+  put("rtiles",tile(nn&&nn[1]?T("Noise now, {0} MHz",dec(nn[1]/1000,3)):T("Noise now"),nn?nn[0]:nf==null?"—":nf,nn||nf!=null?"dBm":"",nf==null?"":T("{0} dBm steadied over 5 minutes",nf))
+    +(nb?tile(T("Noise now, 2.4 GHz"),nb[0],"dBm",T("strongest signal there just now: {0} dBm",nb[1])):""));
   sub("noise",whole(T("Lower is better")));
   ln("noise",[{name:T("Noise floor"),color:"#338ced",vals:col(5,function(v){return v||null})}],{pad:3,fmt:function(v){return Math.round(v)+" dBm"}});
   var sn=all.map(function(f){return{name:many?sfName(f):T("Average SNR"),color:many?SFC[f]:"#338ced",vals:col(8,function(x){return x.some(function(y){return y[0]===f})?rowSf(x,f,3):null})}}).filter(function(x){return x.vals.some(function(v){return v!=null})});
@@ -1543,7 +1547,7 @@ function poll(){
   if(document.hidden){timer=setTimeout(poll,2000);return}
   busy=true;var q1;
   // One request after the other: the node's web server has little room.
-  part("live&since="+(L?L.seq:0)).then(function(j){
+  part("live&since="+(L?L.seq:0)+(view==="radio"?"&bands=1":"")).then(function(j){
     var restarted=L&&j.seq<L.seq,first=!L;
     if(restarted){evs=[];rates=[];due.all=0}
     if(Date.now()>=due.all){full={n:1,h:1};due.nodes=due.history=0;due.all=Date.now()+600000}

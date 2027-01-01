@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include "helpers/Spectrum.h"
+#include "helpers/BandNoise.h"
 
 using namespace Spectrum;
 
@@ -98,6 +99,40 @@ TEST_F(ScanTest, LongestReplyFits) {
   ms = 0xFFFFFF00u;
   for (int k = 0; k < 10; k++) { s->own(-200, 3); ms += kRowMs; s->tick(ms); }
   EXPECT_EQ((size_t)kRowsPerReply, json(4294960000u)["rows"].size());
+}
+
+TEST(BandNoise, OneFrequencyPerLookAndTheLowestIsTheNoise) {
+  BandNoise::Other o;
+  int floor = 1, peak = 1;
+  EXPECT_FALSE(o.values(floor, peak));
+  EXPECT_EQ(2412000000UL, o.due(5));            // at once, whatever the clock says
+  o.measured(-97, 5);
+  EXPECT_EQ(0u, o.due(1900));                   // not before two seconds have passed
+  EXPECT_EQ(2437000000UL, o.due(2005));
+  o.measured(-60, 2005);
+  EXPECT_FALSE(o.values(floor, peak));          // one frequency is still missing
+  o.failed(4005);                               // a failed look moves on, and counts for nothing
+  EXPECT_EQ(2, o.count());
+  EXPECT_EQ(2412000000UL, o.due(6005));
+  o.measured(-101, 6005);
+  ASSERT_TRUE(o.values(floor, peak));
+  EXPECT_EQ(-101, floor);
+  EXPECT_EQ(-60, peak);
+  o.clear();
+  EXPECT_FALSE(o.values(floor, peak));
+}
+
+TEST(BandNoise, KeepsTheLatestReadingsOnly) {
+  BandNoise::Other o;
+  o.measured(-20, 0);                           // a strong burst, long ago
+  for (int i = 1; i <= BandNoise::kKeep; i++) o.measured(-90 - i, (uint32_t)i * 1000);
+  int floor, peak;
+  ASSERT_TRUE(o.values(floor, peak));
+  EXPECT_EQ(-90 - BandNoise::kKeep, floor);
+  EXPECT_EQ(-91, peak);
+  o.measured(-200, 99000);                      // out of range: kept at the lowest value that fits
+  ASSERT_TRUE(o.values(floor, peak));
+  EXPECT_EQ(-127, floor);
 }
 
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }

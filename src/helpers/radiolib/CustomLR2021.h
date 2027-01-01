@@ -88,6 +88,8 @@ class CustomLR2021 : public LR2021 {
       return getChannelScanResult();
     }
 
+    // for the wrapper's peek(): the receive path of the other band, with the gain set for it
+    int16_t rxPath(bool high) { return setRxPath(high ? RADIOLIB_LR2021_RX_PATH_HF : RADIOLIB_LR2021_RX_PATH_LF, high ? _rx_gain_hf : _rx_gain_lf); }
     void rfSwitchToRx() { mod->setRfSwitchState(Module::MODE_RX); }   // for the wrapper's peek()
     float getFreqMHz() const { return freqMHz; }
     float getBandwidthKhz() const { return bandwidthKhz; }

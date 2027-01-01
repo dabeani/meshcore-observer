@@ -834,6 +834,12 @@ Packets whose header could not be read are not in this list; see `get rx.unread`
 
 ---
 
+#### The noise on the radio's second band (LR2021 boards)
+
+**Usage:** `get chip.band`
+
+The LR2021 receives below 1 GHz and at 2.4 GHz. A node on a sub-GHz channel can leave it for about 11 ms and read the level at 2.4 GHz. This command does that once for 2412, 2437 and 2462 MHz (the middles of Wi-Fi channels 1, 6 and 11) and tells the level and how long the radio was away from its channel each time. The Radio view of the Statistics tab does the same for one of them every two seconds while it is open and shows the lowest of the latest readings as "Noise now, 2.4 GHz".
+
 #### What the chip says about packets that cannot be MeshCore (LR2021 boards)
 **Usage:** `get chip.fit`, `get chip.status`, `get chip.status.noise`
 

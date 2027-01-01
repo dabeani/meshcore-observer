@@ -34,7 +34,8 @@ void onDecision(uint32_t now, NodeStatistics::Decision why, uint8_t sf);   // ab
 void onAdvert(uint32_t now, const mesh::Packet* pkt, const mesh::Identity& id,
               const uint8_t* app_data, size_t app_data_len, bool shared, uint8_t sf);
 
-void noteNoise(int noise);         // call often; kept every 5 seconds for the 5-minute median
+void noteNoise(int noise, uint32_t khz = 0);   // call often; kept every 5 seconds for the 5-minute median, and every second as the value of this moment (khz: the own channel)
+void setNoiseSecondBand(bool known, int floor, int peak);   // the radio's second band (BandNoise.h), dBm
 int noise(int raw);                 // the steadied value for showing
 bool sampleDue();                    // true once a minute: then call onSample()
 // tx_air_total: the node's running total in ms.

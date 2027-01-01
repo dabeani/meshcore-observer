@@ -2068,6 +2068,13 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     radio_driver.chipClock.format(reply + 2, 150);
     return;
   }
+#ifdef WITH_STATISTICS
+  if (strcmp(command, "get chip.band") == 0) {   // one look at the radio's second band, 2.4 GHz, see helpers/BandNoise.h
+    strcpy(reply, "> ");
+    SpectrumService::secondBandNow(radio_driver, reply + 2, 150);
+    return;
+  }
+#endif
   if (strcmp(command, "get chip.fit") == 0) {    // does a packet's length in symbols fit one with a checksum? See helpers/ChipInsight.h
     strcpy(reply, "> ");
     radio_driver.crcFit.format(reply + 2, 150);
@@ -2279,7 +2286,7 @@ void MyMesh::loop() {
 #ifdef WITH_STATISTICS
   for (RxFail::Entry e; radio_driver.rxFail.take(e);) StatisticsService::onRxFail(getRTCClock()->getCurrentTime(), e);
   if (const uint32_t unread = radio_driver.rxFail.takeUnread()) StatisticsService::onRxUnread(getRTCClock()->getCurrentTime(), unread);
-  StatisticsService::noteNoise((int)_radio->getNoiseFloor());
+  StatisticsService::noteNoise((int)_radio->getNoiseFloor(), (uint32_t)((double)_prefs.freq * 1e3 + 0.5));
   if (getNumWatchdog() != s_watchdog_seen) { s_watchdog_seen = getNumWatchdog(); s_watchdog_at = millis(); }
   if (StatisticsService::sampleDue()) {
     StatisticsService::onSample(getRTCClock()->getCurrentTime(), (int)_radio->getNoiseFloor(), board.getBattMilliVolts(), getTotalAirTime(), _prefs);

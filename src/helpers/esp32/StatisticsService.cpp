@@ -1,6 +1,7 @@
 #ifdef WITH_STATISTICS
 
 #include "StatisticsService.h"
+#include "SpectrumService.h"
 #include "WebConfigServer.h"
 #include "StatisticsUi.h"
 
@@ -208,8 +209,21 @@ int noise(int raw) {
   return s_noise_last ? s_noise_last : raw;
 }
 
-void noteNoise(int noise) {
-  if (!s_c || (uint32_t)(millis() - s_noise_at) < 5000UL) return;
+static uint32_t s_noise_now_at = 0;
+void setNoiseSecondBand(bool known, int floor, int peak) {
+  if (!s_c) return;
+  Lock lock;
+  s_c->noise_band2[0] = known ? (int16_t)floor : INT16_MIN; s_c->noise_band2[1] = (int16_t)peak;
+}
+
+void noteNoise(int noise, uint32_t khz) {
+  if (!s_c) return;
+  if ((uint32_t)(millis() - s_noise_now_at) >= 1000UL) {
+    s_noise_now_at = millis();
+    Lock lock;
+    s_c->noise_now = (int16_t)noise; s_c->noise_khz = khz;
+  }
+  if ((uint32_t)(millis() - s_noise_at) < 5000UL) return;
   s_noise_at = millis();
   s_noise.add(noise);
 }
@@ -397,6 +411,7 @@ void WebConfigServer::handleStatistics(AsyncWebServerRequest* req) {
       return;
     }
   }
+  if (req->hasParam("bands")) SpectrumService::watchSecondBand();   // the Radio view is open: helpers/BandNoise.h
   uint32_t since = req->hasParam("since") ? strtoul(req->getParam("since")->value().c_str(), NULL, 10) : 0;
   auto reply = std::make_shared<StatisticsService::Reply>(req->hasParam("part") ? req->getParam("part")->value().c_str() : "live", since);
   if (!reply->ok()) { req->send(503, "application/json", "{\"error\":\"no memory\"}"); return; }

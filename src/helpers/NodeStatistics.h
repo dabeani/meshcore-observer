@@ -498,6 +498,7 @@ public:
     memset((void*)this, 0, sizeof(*this));
     memset(d.lane_sf, kFreeLane, sizeof(d.lane_sf));
     _batt_first = true;
+    own_freq[0] = INT32_MIN; chip_temp[0] = noise_band2[0] = INT16_MIN;   // "not known", which the memset above has just wiped
   }
 
   static uint32_t validTime(uint32_t now) { return now >= kMinValidTime ? now : 0; }
@@ -591,6 +592,8 @@ public:
   // Since boot, not saved:
   uint32_t forced = 0;     // sent although the channel did not become free
   int32_t own_freq[3] = {INT32_MIN, 0, 0};    // the node's own frequency error (ClockRef.h): Hz, how exact in Hz, hours measured; INT32_MIN = not known
+  int16_t noise_now = 0; uint32_t noise_khz = 0;   // the noise floor of this moment on the own channel, dBm; 0 = not measured
+  int16_t noise_band2[2] = {INT16_MIN, 0};         // the radio's second band (BandNoise.h): lowest and highest level, dBm; INT16_MIN = not measured
   int16_t chip_temp[3] = {INT16_MIN, 0, 0};   // of the radio chip, tenths of a degree: now, lowest, highest since the restart; INT16_MIN = not known
   uint32_t rejected[5] = {};   // received without an error but unusable, by reason (RxReject.h); since the restart
   RxTiming timing;         // coding rates of the received packets
@@ -751,6 +754,8 @@ private:
               ",\"bytes_tx\":", d.bytes_tx, ",\"forced\":", forced,
               ",\"rejected\":[", rejected[0], ",", rejected[1], ",", rejected[2], ",", rejected[3], ",", rejected[4], "],\"cr\":"); timingJson(w);
         if (chip_temp[0] != INT16_MIN) w.put(",\"chip_temp\":[", Fix{chip_temp[0], 10, 1}, ",", Fix{chip_temp[1], 10, 1}, ",", Fix{chip_temp[2], 10, 1}, "]");
+        if (noise_now) w.put(",\"noise_now\":[", noise_now, ",", noise_khz, "]");
+        if (noise_band2[0] != INT16_MIN) w.put(",\"noise_band2\":[", noise_band2[0], ",", noise_band2[1], "]");
         if (own_freq[0] != INT32_MIN) w.put(",\"own_freq\":[", own_freq[0], ",", own_freq[1], ",", own_freq[2], "]");
         w.put(",\"hour\":", d.busiest_hour, ",\"hour_rx\":", d.busiest_hour_rx, ",\"sfs\":[");
         return nextSection(c);

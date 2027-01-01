@@ -902,5 +902,10 @@
  "This radio has one length of packet start for all spreading factors": "Ennek a rádiónak egyetlen csomagkezdet-hossza van minden szórási tényezőhöz",
  "You receive {0} as well. MeshCore nodes send a shorter packet start from SF9 on (16 instead of 32 symbols), and this radio chip listens for one length only. Measurements by others on this chip show lost packets when the two differ.": "A(z) {0} csomagjait is veszed. A MeshCore-csomópontok SF9-től rövidebb csomagkezdetet küldenek (32 helyett 16 szimbólum), ez a rádiócsip pedig csak egy hosszra figyel. Mások mérései ezen a csipen csomagvesztést mutatnak, ha a kettő eltér.",
  "Compare the failed receptions per SF on the Radio page. This is a note, not a measured fault of your node.": "Hasonlítsd össze a sikertelen vételeket SF-enként a Rádió oldalon. Ez megjegyzés, nem a csomópontod mért hibája.",
- "See the failed receptions": "Sikertelen vételek megtekintése"
+ "See the failed receptions": "Sikertelen vételek megtekintése",
+ "Noise now, {0} MHz": "Zaj most, {0} MHz",
+ "Noise now": "Zaj most",
+ "{0} dBm steadied over 5 minutes": "{0} dBm 5 percre kisimítva",
+ "Noise now, 2.4 GHz": "Zaj most, 2,4 GHz",
+ "strongest signal there just now: {0} dBm": "a legerősebb jel ott éppen most: {0} dBm"
 }

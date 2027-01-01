@@ -118,6 +118,7 @@ public:
   // Leaves the own channel to measure the level (dBm) on n others, then receives again.
   // Only while listening() is 1. false: not measured.
   virtual bool peek(uint32_t first_hz, uint32_t step_hz, int n, int8_t* dbm, uint32_t settle_us) { return false; }
+  virtual bool hasSecondBand() const { return false; }         // peek() can also look at 2.4 GHz (helpers/BandNoise.h)
   int listening() { return getRadioState() != 1 /* STATE_RX */ ? 0 : isReceivingPacket() ? 2 : 1; }   // 2 = a packet is arriving
   static Tuning tuningOf(float mhz, float khz, uint8_t sf) {
     const uint32_t bw = (uint32_t)(khz * 1000.0f + 0.5f);

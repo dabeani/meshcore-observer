@@ -527,6 +527,28 @@ TEST(BattWindow, TellsABatteryFromAChargerWithoutOne) {
   batt.add(1); EXPECT_NEAR(944, batt.result(), 10);
 }
 
+// A board whose radio cannot measure these must not show them: clear() once wiped the "not known" markers,
+// and a Heltec V3 showed a radio chip of 0.0 degrees.
+TEST_F(Fixture, WhatWasNeverMeasuredIsLeftOut) {
+  auto j = json(LIVE);
+  EXPECT_TRUE(j["chip_temp"].isNull());
+  EXPECT_TRUE(j["own_freq"].isNull());
+  EXPECT_TRUE(j["noise_now"].isNull());
+  EXPECT_TRUE(j["noise_band2"].isNull());
+  c->chip_temp[0] = 251; c->chip_temp[1] = 240; c->chip_temp[2] = 263;
+  c->noise_now = -109; c->noise_khz = 869618;
+  c->noise_band2[0] = -118; c->noise_band2[1] = -77;
+  j = json(LIVE);
+  EXPECT_NEAR(25.1, j["chip_temp"][0].as<double>(), 0.01);
+  EXPECT_EQ(-109, j["noise_now"][0].as<int>());
+  EXPECT_EQ(869618, j["noise_now"][1].as<int>());
+  EXPECT_EQ(-118, j["noise_band2"][0].as<int>());
+  EXPECT_EQ(-77, j["noise_band2"][1].as<int>());
+  c->clear();
+  EXPECT_TRUE(json(LIVE)["chip_temp"].isNull());
+  EXPECT_TRUE(json(LIVE)["noise_band2"].isNull());
+}
+
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }
 
 TEST_F(Fixture, KeepsTheNumbersFromBeforeAChange) {

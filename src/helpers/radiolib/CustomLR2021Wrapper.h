@@ -357,12 +357,18 @@ public:
     return true;
   }
 
+  bool hasSecondBand() const override { return !((CustomLR2021 *)_radio)->isHighFreqPath(); }
+
   bool peek(uint32_t first_hz, uint32_t step_hz, int n, int8_t* dbm, uint32_t settle_us) override {
     auto r = (CustomLR2021 *)_radio;
     const uint32_t home = (uint32_t)((double)r->getFreqMHz() * 1e6 + 0.5);
     // The chip takes a new frequency only in standby; on the crystal, it is back at once.
+    // Below 1 GHz and at 2.4 GHz the chip has a receive path each (helpers/BandNoise.h).
+    bool high = r->isHighFreqPath();
     auto tune = [&](uint32_t hz) {
       int16_t status = r->standby(RADIOLIB_LR2021_STANDBY_XOSC, false);
+      const bool wanted = hz > (uint32_t)(RADIOLIB_LR2021_LF_CUTOFF_FREQ * 1e6f);
+      if (status == RADIOLIB_ERR_NONE && wanted != high) { status = r->rxPath(wanted); if (status == RADIOLIB_ERR_NONE) high = wanted; }
       if (status == RADIOLIB_ERR_NONE) status = r->setRfFrequency(hz);
       if (hz == home && status == RADIOLIB_ERR_NONE) { r->emptyRxFifo(); status = r->clearIrqState(RADIOLIB_LR2021_IRQ_ALL); }
       r->rfSwitchToRx();
@@ -381,6 +387,9 @@ public:
       }
       return v;
     };
+    const bool other = (first_hz > (uint32_t)(RADIOLIB_LR2021_LF_CUTOFF_FREQ * 1e6f)) != high;
+    uint16_t before = 0xFFFF;
+    if (other) r->getErrors(&before);
     bool ok = true;
     for (int i = 0; i < n && ok; i++) {
       ok = tune(first_hz + (uint32_t)i * step_hz);
@@ -389,11 +398,16 @@ public:
       dbm[i] = toDbm(v);
     }
     if (!tune(home)) {
+      r->rxPath(r->isHighFreqPath());
       r->setFrequency(r->getFreqMHz());
       RadioLibWrapper::idle();   // the next loop starts receiving anew
       return false;
     }
     level();                     // the noise floor is measured from the same values
+    // Receiving on the other band without a front-end calibration for it leaves a note in the
+    // chip's error word. It is cleared only when nothing else is in there, before or now.
+    uint16_t now = 0;
+    if (other && before == 0 && r->getErrors(&now) == RADIOLIB_ERR_NONE && now == RADIOLIB_LR2021_RXFREQ_NO_FE_CAL_ERR) r->clearErrors();
     return ok;
   }
 
