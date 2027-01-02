@@ -12,6 +12,11 @@ The version is set in [src/helpers/ObserverVersion.h](src/helpers/ObserverVersio
 
 **Legend:** **New** = new capability · **Fix** = bug fix · **Improvement** = enhancement to existing behavior · **Internal** = under the hood · **Docs** = documentation · **Build** = build system.
 
+## v1.19.3.25 — 2027-01-02
+
+- **New** — Multi SF (LR2021): a coding rate for sending on each extra spreading factor. Until now the node sent on every extra SF with the coding rate of the main one; meshes often differ, for example 4/5 on SF7 and 4/8 on SF8. In the Multi SF box of the Radio tab there is one choice per extra SF ("like the main SF", 4/5 to 4/8), or `set extra.cr 8:8` and `get extra.cr`. It applies to repeats, answers and the node's own adverts on that SF, from the next packet on, without a reboot. Standard is as before: like the main SF.
+- **Improvement** — The airtime the node counts for its own packets on an extra SF, the duty cycle and the wait after a busy channel use the coding rate that is sent there.
+
 ## v1.19.3.24 — 2027-01-01
 
 - **New** — Improve view: "Keep as it is". Every setting in the table that the page can make a proposal for has this button; the page then proposes nothing for it until "Allow proposals again" is pressed. For values that are set on purpose.

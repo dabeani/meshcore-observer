@@ -31,6 +31,7 @@ TEST(WebConfigKeys, AllowsPerSlotKeys) {
   EXPECT_TRUE(wcIsAllowedSetKey("mqtt3.neighbors"));
   EXPECT_TRUE(wcIsAllowedSetKey("mqtt2.sf"));
   EXPECT_TRUE(wcIsAllowedSetKey("extra.sf"));
+  EXPECT_TRUE(wcIsAllowedSetKey("extra.cr"));
 }
 
 TEST(WebConfigKeys, RejectsDangerousOrUnknownKeys) {

@@ -477,6 +477,8 @@ TEST(NodePrefs, ExtraSfRoundTripsAndDefaultsToNone) {
     for (uint8_t sf : saved.extra_sf) EXPECT_EQ(0, sf);
     saved.extra_sf[0] = 9;
     saved.extra_sf[1] = 12;
+    for (uint8_t cr : saved.extra_cr) EXPECT_EQ(0, cr);
+    saved.extra_cr[3] = 8;   // SF8 with 4/8
 
     MockPrintStream output;
     ASSERT_TRUE(saved.saveSerial(output));
@@ -489,6 +491,8 @@ TEST(NodePrefs, ExtraSfRoundTripsAndDefaultsToNone) {
     EXPECT_EQ(12, loaded.extra_sf[1]);
     EXPECT_EQ(0, loaded.extra_sf[2]);
     EXPECT_EQ(0, loaded.extra_sf[3]);
+    EXPECT_EQ(8, loaded.extra_cr[3]);
+    EXPECT_EQ(0, loaded.extra_cr[4]);
 }
 
 TEST(NodePrefs, OtaChannelRoundTrip) {

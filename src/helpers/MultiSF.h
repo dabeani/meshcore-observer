@@ -28,6 +28,9 @@
 //
 // Anything else this node starts by itself goes out on the main SF.
 //
+// An extra SF may be sent with a coding rate of its own (`set extra.cr`, see crFor()
+// below), as meshes on different SFs use different ones.
+//
 // The feature is compiled in by
 // -D WITH_MULTI_SF=1. To find every hook in upstream files after a merge:
 //   grep -rn "MULTI_SF\|MultiSF\|NodeMeshTables\|mqtt_slot_sf" src examples variants webui scripts
@@ -110,6 +113,61 @@ inline uint8_t packetSF(uint8_t rx_sf, uint8_t main_sf) {
 // The SF to send on. An own answer to a packet of unknown SF takes the main one.
 inline uint8_t sendSF(uint8_t packet_sf, uint8_t main_sf) {
   return packet_sf < kMinSF || packet_sf > kMaxSF ? main_sf : packet_sf;
+}
+
+// The coding rate this node sends with on an extra SF (`set extra.cr 8:8,9:6`).
+// Receiving needs no setting: every packet tells its coding rate in its header.
+// A table has one entry per SF, 5 to 12: 5..8 for 4/5..4/8, 0 = like the main SF.
+static const size_t kCrCount = 8;
+static const size_t kCrTextSize = 40;      // "5:8,6:8,7:8,8:8,9:8,10:8,11:8,12:8" plus the terminator
+
+inline uint8_t crFor(const uint8_t* table, uint8_t sf, uint8_t main_cr) {
+  if (sf < kMinSF || sf > kMaxSF) return main_cr;
+  const uint8_t cr = table[sf - kMinSF];
+  return cr >= 5 && cr <= 8 ? cr : main_cr;
+}
+
+// Accepts "", "off" or a list such as "8:8, 9:6". "8:0" means like the main SF.
+inline bool parseCr(const char* text, uint8_t* table_out) {
+  if (text == nullptr || table_out == nullptr) return false;
+  uint8_t table[kCrCount] = {0};
+  while (*text == ' ') text++;
+  if (*text != '\0' && strcmp(text, "off") != 0) {
+    for (;;) {
+      while (*text == ' ') text++;
+      if (*text < '0' || *text > '9') return false;
+      unsigned sf = 0;
+      while (*text >= '0' && *text <= '9') {
+        sf = sf * 10u + static_cast<unsigned>(*text++ - '0');
+        if (sf > kMaxSF) return false;
+      }
+      if (sf < kMinSF || *text++ != ':') return false;
+      const char cr = *text++;
+      if (cr != '0' && (cr < '5' || cr > '8')) return false;
+      table[sf - kMinSF] = static_cast<uint8_t>(cr - '0');
+      while (*text == ' ') text++;
+      if (*text == '\0') break;
+      if (*text++ != ',') return false;
+    }
+  }
+  memcpy(table_out, table, kCrCount);
+  return true;
+}
+
+// Writes "off" or an ascending list. `out` must hold kCrTextSize bytes.
+inline void formatCr(const uint8_t* table, char* out) {
+  size_t pos = 0;
+  for (uint8_t sf = kMinSF; sf <= kMaxSF; ++sf) {
+    const uint8_t cr = table[sf - kMinSF];
+    if (cr < 5 || cr > 8) continue;
+    if (pos > 0) out[pos++] = ',';
+    if (sf >= 10) out[pos++] = '1';
+    out[pos++] = static_cast<char>('0' + sf % 10);
+    out[pos++] = ':';
+    out[pos++] = static_cast<char>('0' + cr);
+  }
+  if (pos == 0) strcpy(out, "off");
+  else out[pos] = '\0';
 }
 
 // LoRa time on air in ms (explicit header, CRC on). cr = 5..8, bw in kHz.

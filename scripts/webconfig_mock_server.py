@@ -108,6 +108,7 @@ def default_config(setup_mode):
             # is board-specific, so the value exists even where nothing drives it.
             "fem_rxgain": True, "fem_txgain": False,
             "extra_sf": "off",   # sent by WITH_MULTI_SF builds only
+            "extra_cr": "off",
             "repeat": True, "flood_max": 64, "flood_max_advert": 8,
             "flood_max_unscoped": 8, "loop_detect": "moderate",
             "name": "MockNode", "lat": 39.7392, "lon": -104.9903,
@@ -354,6 +355,18 @@ def apply_set(cfg, key, val):
             return False, "Error: public key must be 64 hex characters (32 bytes)"
         cfg["mqtt"]["owner"] = val
         return True, "OK"
+
+    if key == "extra.cr":   # MultiSF::parseCr
+        t = {}
+        if val.strip() not in ("", "off"):
+            for part in val.split(","):
+                sf, _, cr = part.strip().partition(":")
+                if not (sf.isdigit() and 5 <= int(sf) <= 12 and cr in ("0", "5", "6", "7", "8")):
+                    return False, "Error: use SF:CR[,SF:CR...] with CR 5 to 8, such as 8:8, or off"
+                t[int(sf)] = int(cr)
+        text = ",".join("%d:%d" % (sf, t[sf]) for sf in sorted(t) if t[sf]) or "off"
+        cfg["radio"]["extra_cr"] = text
+        return True, "OK - extra coding rates " + text
 
     if key == "extra.sf":   # CustomLR2021Wrapper::configSideDetectors
         main = cfg["radio"]["sf"]
@@ -724,7 +737,7 @@ def cli_read_key(cfg, key):
     return {
         "name": r["name"], "lat": r["lat"], "lon": r["lon"],
         "radio": "%.3f,%.2f,%d,%d" % (r["freq"], r["bw"], r["sf"], r["cr"]),
-        "bw": r["bw"], "sf": r["sf"], "cr": r["cr"], "extra.sf": r["extra_sf"],
+        "bw": r["bw"], "sf": r["sf"], "cr": r["cr"], "extra.sf": r["extra_sf"], "extra.cr": r["extra_cr"],
         "mqtt.iata": cfg["mqtt"]["iata"], "mqtt.owner": cfg["mqtt"]["owner"],
     }.get(key)
 

@@ -2276,10 +2276,20 @@ function msfField(k,label,hint){
   return'<label>'+label+'</label><input type="hidden" data-k="'+k+'"><div class="pkg"></div>'
     +'<div class="pka"><span class="pfsum"></span></div><div class="hint">'+hint+'</div>';
 }
+function msfCrs(){var o={};String(msfVal("extra.cr")).replace(/(\d+):(\d)/g,function(m,a,b){o[a]=+b});return o}
 function msfSync(){
   $("#msf-card").classList.toggle("hide",!msfOn());
   if(!msfOn())return;
   var main=st.cfg.radio.sf,max=main>=10?1:3,extra=msfList(msfVal("extra.sf")),fits=[];
+  var crf=$("#msf-crf"),crs=msfCrs();
+  crf.classList.toggle("hide",!extra.length||st.cfg.radio.extra_cr===undefined);
+  crf.classList.toggle("dirty","extra.cr" in st.dirty);
+  $("#msf-cr").innerHTML=extra.map(function(n){
+    var c=crs[n]||0;
+    return'<label class="pk"><span>SF'+n+'</span> <select data-msfcr="'+n+'">'+[0,5,6,7,8].map(function(v){
+      return'<option value="'+v+'"'+(v===c?" selected":"")+'>'+(v?"4/"+v:"like the main SF (4/"+st.cfg.radio.cr+")")+'</option>';
+    }).join("")+'</select></label>';
+  }).join("");
   for(var n=main+1;n<=Math.min(12,main+4);n++)fits.push(n);
   $$('[data-k="extra.sf"],[data-k^="mqtt"][data-k$=".sf"]').forEach(function(h){
     var k=h.dataset.k,f=h.closest(".f"),on=msfList(msfVal(k)),sum=f.querySelector(".pfsum");
@@ -2305,7 +2315,9 @@ $("#radio-warn").closest(".card").insertAdjacentHTML("afterend",
   '<div class="card hide" id="msf-card"><h2>Multi SF <span class="chip err hide" id="msf-reboot">reboot after saving</span></h2>'
   +'<div class="note">Also receive packets sent on these spreading factors. Each one is a mesh of its own: packets are repeated only on the spreading factor they arrived on. Its own adverts are sent on all of them.</div>'
   +'<div class="f">'+msfField("extra.sf","Extra spreading factors",
-    'Higher than the main SF, by 4 at most. Up to 3, or 1 when the main SF is 10 or higher. If you change the main SF, save and reboot first, then choose these.')+'</div></div>');
+    'Higher than the main SF, by 4 at most. Up to 3, or 1 when the main SF is 10 or higher. If you change the main SF, save and reboot first, then choose these.')+'</div>'
+  +'<div class="f hide" id="msf-crf"><label>Coding rate for sending on them</label><input type="hidden" data-k="extra.cr"><div class="pkg" id="msf-cr"></div>'
+  +'<div class="hint">What this node sends with on each extra spreading factor: its repeats, answers and adverts there. Choose what that mesh uses. Receiving needs no setting, every packet tells its own coding rate. 4/8 is the most robust and stays on the air about 40 % longer than 4/5.</div></div></div>');
 buildSlots=(function(orig){return function(sel){
   orig(sel);
   if(!msfOn())return;
@@ -2321,7 +2333,7 @@ refreshSlotFields=(function(orig){return function(host,i){
   if(f)f.classList.toggle("hide",host.querySelector('[data-k="mqtt'+i+'.preset"]').value==="none");
 }})(refreshSlotFields);
 cfgVal=(function(orig){return function(k){
-  return k==="extra.sf"?(st.cfg.radio.extra_sf||"off"):orig(k);
+  return k==="extra.sf"?(st.cfg.radio.extra_sf||"off"):k==="extra.cr"?(st.cfg.radio.extra_cr||"off"):orig(k);
 }})(cfgVal);
 syncPacketFilters=(function(orig){return function(){orig();msfSync()}})(syncPacketFilters);   // runs after every load
 document.addEventListener("change",function(ev){
@@ -2333,9 +2345,18 @@ document.addEventListener("change",function(ev){
   $$('[data-k="'+k+'"]').forEach(function(h){h.value=v});
   markDirty(k,v);msfSync();
 });
+document.addEventListener("change",function(ev){
+  var sf=ev.target.dataset.msfcr;if(!sf)return;
+  var crs=msfCrs();crs[sf]=+ev.target.value;
+  var v=Object.keys(crs).map(Number).sort(function(a,b){return a-b}).filter(function(n){return crs[n]})
+    .map(function(n){return n+":"+crs[n]}).join(",")||"off";
+  $$('[data-k="extra.cr"]').forEach(function(h){h.value=v});
+  markDirty("extra.cr",v);msfSync();
+});
 cliTable=(function(orig){return function(){
   if(msfOn()&&!CLI_KEYS.some(function(k){return k[0]==="extra.sf"})){
     CLI_KEYS.push(["extra.sf","Extra receive spreading factors, e.g. 9,10 or off",0]);
+    CLI_KEYS.push(["extra.cr","Coding rate for sending on extra spreading factors, e.g. 8:8,9:6 or off",0]);
     CLI_SLOT.push(["sf","spreading factors to publish: all, or a list such as 9,10"]);
     cli.built=0;
   }

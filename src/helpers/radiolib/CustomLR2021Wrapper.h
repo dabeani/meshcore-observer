@@ -20,6 +20,7 @@ public:
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
     auto r = (CustomLR2021 *)_radio;
+    _mainCR = 0;
     _mainSF = _nextTxSF = 0;   // cuts off a transmission on another SF; do not return to the old main SF
     // LR2021 only accepts RF/modulation config commands while in STANDBY mode.
     // Re-configuring while in continuous RX gets silently rejected (-706),
@@ -46,11 +47,12 @@ public:
     auto r = (CustomLR2021 *)_radio;
     const uint8_t main = getSpreadingFactor();
     PacketMillis longest = calcMaxPacketMillis(main, r->getBandwidthKhz(), r->getCodingRateDenom(), preambleLengthForSF(main));
-    const uint32_t payload = longest.payloadMillis, air = getEstAirtimeOnSF(main, MAX_TRANS_UNIT);
+    const uint8_t cr = r->getCodingRateDenom();   // the longest packet is allowed for in calcMaxPacketMillis()
+    const uint32_t payload = longest.payloadMillis, air = getEstAirtimeOnSF(main, MAX_TRANS_UNIT, cr);
     for (size_t i = 0; i < _numSideDet; i++) {
       const uint8_t sf = _sideDet[i].sf;
       const uint32_t pre = (preambleLengthForSF(sf) + 13) * ((uint32_t)1000 << sf) / (uint32_t)(r->getBandwidthKhz() * 1000) + 1;
-      const uint32_t pay = (uint32_t)((uint64_t)payload * getEstAirtimeOnSF(sf, MAX_TRANS_UNIT) / (air ? air : 1));
+      const uint32_t pay = (uint32_t)((uint64_t)payload * getEstAirtimeOnSF(sf, MAX_TRANS_UNIT, cr) / (air ? air : 1));
       if (pre > longest.preambleMillis) longest.preambleMillis = pre;
       if (pay > longest.payloadMillis) longest.payloadMillis = pay;
     }
@@ -250,20 +252,35 @@ public:
     return _rxSF ? getEstAirtimeOnSF(_rxSF, len_bytes, rxCR()) : getEstAirtimeFor(len_bytes);
   }
 
+  // The coding rate for sending on each extra SF, see MultiSF::crFor(). Applies from the next packet on.
+  void setExtraCR(const uint8_t* table) { memcpy(_txCR, table, sizeof(_txCR)); }
+
+  // The coding rate this node sends with on `sf`: 5 to 8.
+  uint8_t txCR(uint8_t sf) const {
+    const uint8_t main_sf = _mainSF ? _mainSF : getSpreadingFactor();
+    const uint8_t main_cr = _mainCR ? _mainCR : ((CustomLR2021 *)_radio)->getCodingRateDenom();
+    return sf == main_sf ? main_cr : MultiSF::crFor(_txCR, sf, main_cr);
+  }
+
   // With the settings the radio runs on right now, also during `tempradio`.
-  // cr: 5 to 8 for 4/5 to 4/8, 0 = our own.
+  // cr: 5 to 8 for 4/5 to 4/8, 0 = what this node sends with on that SF.
   uint32_t getEstAirtimeOnSF(uint8_t sf, int len_bytes, uint8_t cr = 0) const {
     auto r = (CustomLR2021 *)_radio;
-    return MultiSF::airtimeMs(sf, r->getBandwidthKhz(), cr ? cr : r->getCodingRateDenom(), preambleLengthForSF(sf), len_bytes);
+    return MultiSF::airtimeMs(sf, r->getBandwidthKhz(), cr ? cr : txCR(sf), preambleLengthForSF(sf), len_bytes);
   }
 
   bool startSendRaw(const uint8_t* bytes, int len) override {
     if (_mainSF && !restoreMainSF()) return false;   // still on another SF: rather lose a packet than mix SFs
     if (!_nextTxSF) return RadioLibWrapper::startSendRaw(bytes, len);
     auto r = (CustomLR2021 *)_radio;
+    const uint8_t cr = txCR(_nextTxSF), main_cr = r->getCodingRateDenom();
     _mainSF = getSpreadingFactor();
     r->standby();
     int16_t status = r->setSpreadingFactor(_nextTxSF);
+    if (status == RADIOLIB_ERR_NONE && cr != main_cr) {
+      _mainCR = main_cr;
+      status = r->setCodingRate(cr);
+    }
     updatePreamble(_nextTxSF);
     MESH_DEBUG_PRINTLN("CustomLR2021Wrapper: sending on SF%d (%d)", _nextTxSF, status);
     if (status == RADIOLIB_ERR_NONE && RadioLibWrapper::startSendRaw(bytes, len)) return true;
@@ -279,13 +296,14 @@ public:
     for (int i = 0; i < 3 && status != RADIOLIB_ERR_NONE; i++) {
       r->standby();
       status = r->setSpreadingFactor(_mainSF);
+      if (status == RADIOLIB_ERR_NONE && _mainCR) status = r->setCodingRate(_mainCR);
     }
     if (status != RADIOLIB_ERR_NONE) {
       MESH_DEBUG_PRINTLN("CustomLR2021Wrapper: back to SF%d -> %d", _mainSF, status);
       return false;              // startSendRaw() tries again
     }
     updatePreamble(_mainSF);
-    _mainSF = 0;
+    _mainSF = _mainCR = 0;
     applySideDetectorConfig();   // the extra SFs are relative to the main one; also returns to receiving
     return true;
   }
@@ -449,6 +467,8 @@ public:
   int32_t _rxFreqHz = 0;
   uint8_t _nextTxSF = 0;   // SF for the next transmission only, 0 = main
   uint8_t _mainSF = 0;     // set while a transmission or a channel scan on another SF is running
+  uint8_t _mainCR = 0;     // set while a transmission runs with the coding rate of an extra SF
+  uint8_t _txCR[MultiSF::kCrCount] = {0};   // see setExtraCR()
   uint8_t _scanSF = 0;     // SF for the next channel scan, 0 = main
   bool _stampsSet = false; // ChipInsight.h
   bool _clockSet = false;

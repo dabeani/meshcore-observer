@@ -1073,6 +1073,9 @@ void WebConfigServer::handleConfigGet(AsyncWebServerRequest* req) {
     char sf_text[MultiSF::kTextSize];   // the page shows its Multi SF fields only if this is present
     MultiSF::formatExtra(_prefs->extra_sf, sf_text);
     radio["extra_sf"] = sf_text;
+    char cr_text[MultiSF::kCrTextSize];
+    MultiSF::formatCr(_prefs->extra_cr, cr_text);
+    radio["extra_cr"] = cr_text;
 #endif
     radio["tx"] = _prefs->tx_power_dbm;
     radio["af"] = _prefs->airtime_factor;

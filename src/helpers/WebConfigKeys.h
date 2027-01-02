@@ -30,6 +30,7 @@ static const char* const WC_ALLOWED_SET_KEYS[] = {
   "timezone", "timezone.offset", "snmp", "snmp.community",
   "webconfig.autostart",
   "extra.sf",   // MultiSF.h
+  "extra.cr",   // MultiSF.h
 };
 static const char* const WC_ALLOWED_SLOT_KEYS[] = {
   "preset", "server", "port", "username", "password", "token", "topic", "audience",

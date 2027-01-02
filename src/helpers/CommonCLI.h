@@ -80,6 +80,7 @@ public:
   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
   uint8_t ota_channel = 0;      // OTA release channel selector: 0=native, 1=stable, 2=dev, 3=poll
   uint8_t extra_sf[4] = {0};    // LR2021 side detectors (multi-SF RX), zero-terminated
+  uint8_t extra_cr[8] = {0};    // LOCAL ADDITION: coding rate for sending on SF5..SF12 when it is an extra SF, 0 = like the main SF (MultiSF.h)
 
   // NOTE: observer settings (MQTT/WiFi/timezone/SNMP/alert) are not in NodePrefs.
   // They live in MQTTPrefs, persisted separately to /mqtt.json, so this struct
@@ -108,6 +109,7 @@ private:
       def("hash_mode", _parent->path_hash_mode);
       def("multi_ack", _parent->multi_acks);
       def("extra_sf", (void*)_parent->extra_sf, sizeof(_parent->extra_sf));
+      def("extra_cr", (void*)_parent->extra_cr, sizeof(_parent->extra_cr));   // LOCAL ADDITION
     }
   public:
     RadioPrefs(NodePrefs* parent) : _parent(parent) { }

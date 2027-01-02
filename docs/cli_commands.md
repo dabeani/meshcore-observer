@@ -371,6 +371,26 @@ Each spreading factor is a mesh of its own. A packet is repeated only on the SF 
 
 ---
 
+#### View or change the coding rate for sending on the extra spreading factors (repeater, LR2021 radios only)
+Meshes on different spreading factors often use different coding rates, for example 4/5 on SF7 and 4/8 on SF8. Without this setting the node sends on every extra SF with the coding rate of the main one (`set radio`).
+
+**Usage:**
+- `get extra.cr`
+- `set extra.cr <sf>:<cr>[,<sf>:<cr>...]`
+- `set extra.cr off`
+
+**Parameters:**
+- `sf`: the extra spreading factor, 5 to 12
+- `cr`: 5 to 8 for 4/5 to 4/8; 0 takes the entry out again
+
+**Example:** `set extra.cr 8:8` sends repeats, answers and the node's own adverts on SF8 with 4/8.
+
+**Default:** `off` (every SF with the main coding rate)
+
+**Note:** Applies from the next packet on and is saved; no reboot. A command replaces the whole list. Receiving is not affected: every packet tells its coding rate in its header (see `get rx.cr`). An entry for the main SF, or for an SF that is not in `extra.sf`, is kept but not used. The airtime counters and the duty cycle count with the coding rate that was sent.
+
+---
+
 #### View or change the LoRa FEM receive-path gain state on supported boards
 **Usage:**
 - `get radio.fem.rxgain`

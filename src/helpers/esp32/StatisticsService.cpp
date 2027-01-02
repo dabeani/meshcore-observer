@@ -197,6 +197,7 @@ static void settingsOf(const NodePrefs& p, int16_t* v) {
   uint32_t h = fnv(&p.sf, 1, fnv((const uint8_t*)tuning, sizeof(tuning)));
 #ifdef WITH_MULTI_SF
   h = fnv(p.extra_sf, sizeof(p.extra_sf), h);
+  for (uint8_t cr : p.extra_cr) if (cr) { h = fnv(p.extra_cr, sizeof(p.extra_cr), h); break; }   // not when unset: an update alone is no change
 #endif
   v[TUNING] = (int16_t)h;
 }

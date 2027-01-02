@@ -38,6 +38,45 @@ TEST(MultiSF, ParsesAllAndListsAndFormatsThemBack) {
   EXPECT_TRUE(MultiSF::isValid(route));
 }
 
+TEST(MultiSF, CodingRatePerExtraSf) {
+  uint8_t t[MultiSF::kCrCount];
+  char buf[MultiSF::kCrTextSize];
+  for (const char* off : {"", "off", "  "}) {
+    memset(t, 7, sizeof(t));
+    ASSERT_TRUE(MultiSF::parseCr(off, t)) << off;
+    for (uint8_t cr : t) EXPECT_EQ(0, cr);
+  }
+  MultiSF::formatCr(t, buf);
+  EXPECT_STREQ("off", buf);
+  EXPECT_EQ(5, MultiSF::crFor(t, 8, 5));          // nothing set: like the main SF
+
+  ASSERT_TRUE(MultiSF::parseCr(" 9:6, 8:8", t));
+  MultiSF::formatCr(t, buf);
+  EXPECT_STREQ("8:8,9:6", buf);
+  EXPECT_EQ(8, MultiSF::crFor(t, 8, 5));
+  EXPECT_EQ(6, MultiSF::crFor(t, 9, 5));
+  EXPECT_EQ(5, MultiSF::crFor(t, 10, 5));
+  EXPECT_EQ(5, MultiSF::crFor(t, 0, 5));          // no SF: the main coding rate
+  EXPECT_EQ(5, MultiSF::crFor(t, 200, 5));
+
+  ASSERT_TRUE(MultiSF::parseCr("8:0,9:6", t));    // 0 takes an entry out
+  MultiSF::formatCr(t, buf);
+  EXPECT_STREQ("9:6", buf);
+
+  ASSERT_TRUE(MultiSF::parseCr("5:8,6:8,7:8,8:8,9:8,10:8,11:8,12:8", t));
+  MultiSF::formatCr(t, buf);
+  EXPECT_STREQ("5:8,6:8,7:8,8:8,9:8,10:8,11:8,12:8", buf);
+  EXPECT_LT(strlen(buf), MultiSF::kCrTextSize);
+
+  ASSERT_TRUE(MultiSF::parseCr("8:7", t));
+  const uint8_t before = t[3];
+  for (const char* bad : {"8", "8:", "8:4", "8:9", "8:88", "4:8", "13:8", "8:8,", "8:8;9:6", "x", "8 :8", "8:4/8"}) {
+    EXPECT_FALSE(MultiSF::parseCr(bad, t)) << bad;
+    EXPECT_EQ(before, t[3]) << bad;               // a rejected text changes nothing
+  }
+  EXPECT_FALSE(MultiSF::parseCr(nullptr, t));
+}
+
 TEST(MultiSF, RejectsBadInputAndLeavesTheOutputAlone) {
   uint16_t route = 0x100;
   for (const char* bad : {"4", "13", "9,", ",9", "9;10", "sf9", "all,9", "9 10", "99999999999"}) {

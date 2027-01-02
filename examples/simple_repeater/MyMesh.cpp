@@ -1557,6 +1557,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
     Serial.println("Extra SFs not applied: they do not fit the main SF");
   }
 #endif
+#ifdef WITH_MULTI_SF
+  radio_driver.setExtraCR(_prefs.extra_cr);
+#endif
   radio_driver.setTxPower(_prefs.tx_power_dbm);
 
   radio_driver.setRxBoostedGainMode(_prefs.rx_boosted_gain);
@@ -2047,6 +2050,23 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
 #endif
 
 #ifdef WITH_MULTI_SF
+  if (strncmp(command, "set extra.cr ", 13) == 0) {   // coding rate for sending on an extra SF, see helpers/MultiSF.h
+    if (MultiSF::parseCr(command + 13, _prefs.extra_cr)) {
+      savePrefs();
+      radio_driver.setExtraCR(_prefs.extra_cr);
+      char text[MultiSF::kCrTextSize];
+      MultiSF::formatCr(_prefs.extra_cr, text);
+      snprintf(reply, 150, "OK - extra coding rates %s", text);
+    } else {
+      strcpy(reply, "Error: use SF:CR[,SF:CR...] with CR 5 to 8, such as 8:8, or off");
+    }
+    return;
+  }
+  if (strcmp(command, "get extra.cr") == 0) {
+    strcpy(reply, "> ");
+    MultiSF::formatCr(_prefs.extra_cr, reply + 2);
+    return;
+  }
   if (strcmp(command, "get cad.stats") == 0) {   // see helpers/CadGuard.h
     strcpy(reply, "> ");
     radio_driver.cadGuard().format(reply + 2, 140);
