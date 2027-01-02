@@ -12,6 +12,10 @@ The version is set in [src/helpers/ObserverVersion.h](src/helpers/ObserverVersio
 
 **Legend:** **New** = new capability · **Fix** = bug fix · **Improvement** = enhancement to existing behavior · **Internal** = under the hood · **Docs** = documentation · **Build** = build system.
 
+## v1.19.3.26 — 2027-01-02
+
+- **Improvement** — Statistics tab: light or dark is now decided by the page around it. The tab was always dark; now it is light when the web page is light and dark when it is dark, and changes along while it is open. That goes for everything in it: cards, charts, map, network, replay and spectrum. Only the waterfall picture of the Spectrum view keeps its dark colours, since there brighter means stronger. In Home Assistant the same page follows Home Assistant's theme (integration 1.4.9).
+
 ## v1.19.3.25 — 2027-01-02
 
 - **New** — Multi SF (LR2021): a coding rate for sending on each extra spreading factor. Until now the node sent on every extra SF with the coding rate of the main one; meshes often differ, for example 4/5 on SF7 and 4/8 on SF8. In the Multi SF box of the Radio tab there is one choice per extra SF ("like the main SF", 4/5 to 4/8), or `set extra.cr 8:8` and `get extra.cr`. It applies to repeats, answers and the node's own adverts on that SF, from the next packet on, without a reboot. Standard is as before: like the main SF.

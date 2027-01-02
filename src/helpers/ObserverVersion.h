@@ -10,7 +10,7 @@
 // The date is that of the version, the same day as in the changelog.
 // The GitHub build reads the version from this file and appends "-observer-<commit>".
 #ifndef FIRMWARE_VERSION
-  #define FIRMWARE_VERSION   "v1.19.3.25"
+  #define FIRMWARE_VERSION   "v1.19.3.26"
 #endif
 #ifndef FIRMWARE_BUILD_DATE
   #define FIRMWARE_BUILD_DATE   "2 Jan 2027"

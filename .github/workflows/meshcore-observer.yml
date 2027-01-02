@@ -2,7 +2,7 @@ name: Firmware
 
 # LOCAL ADDITION, not in upstream. Tests and builds the boards listed below.
 #   every push to meshcore-observer  ->  release "latest-build", replaced each time
-#   a tag such as v1.19.3.25         ->  a release of its own, which stays
+#   a tag such as v1.19.3.26         ->  a release of its own, which stays
 #   pull requests, "Run workflow"    ->  files under the run, no release
 #
 # Uses plain `pio run` and not build.sh on purpose: build.sh sets upstream's update
