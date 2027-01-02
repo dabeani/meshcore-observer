@@ -2364,6 +2364,77 @@ cliTable=(function(orig){return function(){
 }})(cliTable);
 /* ---------- end Multi SF ---------- */
 
+/* ---------- WiFi power saving (LOCAL ADDITION, not in upstream; see src/helpers/WifiSaver.h) ----------
+   Card on the WiFi tab: the switch `wifi.autosave` and what it saves. Self-contained like Multi SF.
+   Active only when /api/config reports wifi.autosave (WITH_WIFI_SAVER builds). */
+var wfs={t:0};
+function wfsOn(){return!!(st.cfg&&st.cfg.wifi.autosave!==undefined)}
+var WFS_WHY=["","Connected: receiver always on, full power","Receiver sleeps between beacons","Less transmit power","Signal got weaker: more transmit power",
+  "Sleep test failed: receiver stays on","Power test failed: one step back","Frames not confirmed: full power","Router's beacons missed: full power",
+  "Connection lost: full power","Signal too weak to sleep","Switched on","Switched off"];
+function wfsMa(c){return(c/100).toFixed(c<1000?1:0)}
+function wfsDbm(q){return String(q/4)}
+function wfsFor(s){return s>=5400?Math.round(s/3600)+" h":Math.max(1,Math.round(s/60))+" min"}
+function wfsSync(){
+  $("#wfs-card").classList.toggle("hide",!wfsOn());
+  if(!wfsOn())return;
+  var on=($('[data-k="wifi.autosave"]').checked);
+  $("#wfs-own").classList.toggle("hide",!on);
+  var ps=$('#wifi-card [data-k="wifi.powersave"]');ps.disabled=on;
+  wfsPoll();
+}
+function wfsDraw(s){
+  var box=$("#wfs-now"),p=s.radio_ppm/10000,save=s.ma_full-(s.on?s.ma:s.ma_could);
+  if(!s.up||!s.window_s){box.innerHTML='<div class="hint">Measuring, first values after some seconds.</div>';return}
+  var pct=p>=99.95?"100":p.toFixed(p<10?1:0),share=Math.max(0,Math.min(100,Math.round(100*save/(s.ma_full||1))));
+  var h='<div class="tiles">'
+    +tile("WiFi draws now",wfsMa(s.ma),"mA")
+    +(s.on?tile("Saves now",wfsMa(Math.max(0,save)),"mA · "+share+" %"):tile("Could save",wfsMa(Math.max(0,save)),"mA · "+share+" %"))
+    +tile("Receiver on",pct,"% of the time")
+    +tile("Sends with",wfsDbm(s.qdbm),"dBm"+(s.qdbm<s.max_qdbm?" · limit "+wfsDbm(s.max_qdbm):""))
+    +tile("Router heard with",s.rssi,"dBm")
+    +tile("Router hears us",s.at_ap,"dBm · estimated")
+    +tile("Not confirmed",s.failed,"of "+s.frames+" frames")
+    +(s.on?tile("Saved so far",s.saved_uah>=1e5?Math.round(s.saved_uah/1000):(s.saved_uah/1000).toFixed(1),"mAh in "+wfsFor(s.since_s)):"")
+    +'</div>';
+  var state;
+  if(!s.on)state="Power saving is off. The receiver is on all the time unless Power save above is set.";
+  else if(s.testing)state="Testing the step just made with pings to the router.";
+  else if(s.settled)state=s.sleep||s.qdbm<s.max_qdbm?"Adjusted: this is as low as the connection allows.":"Nothing to save right now: the connection needs full power.";
+  else state="Adjusting: one step a minute, each one tested.";
+  if(s.on&&s.hold_sleep_s)state+=" Sleeping made trouble; next try in "+wfsFor(s.hold_sleep_s)+".";
+  if(s.on&&s.hold_power_s)state+=" Less power made trouble; next try in "+wfsFor(s.hold_power_s)+".";
+  if(s.on&&!s.ping&&(s.sleep||s.settled))state+=" The router answers no pings, so only its confirmations are used.";
+  h+='<div class="note" style="margin:10px 0 0">'+state+'</div>';
+  if(s.on)h+='<div class="kv"><i>Connection lost since switched on</i><b>'+s.drops+'</b></div><div class="kv"><i>Channel width</i><b>'+s.width+' MHz'+(s.width>20?" · 20 MHz from the next connection on":"")+'</b></div>';
+  if(s.log.length)h+='<h2 style="margin-top:14px">Last adjustments</h2>'+s.log.map(function(e){
+    var ago=s.now-e[0];
+    return'<div class="kv"><i>'+esc(WFS_WHY[e[1]]||"")+'</i><b style="font-weight:500;color:var(--mut)">'+wfsDbm(e[2])+' dBm · '+(ago<60?"now":ago>1e8?"":wfsFor(ago)+" ago")+'</b></div>';
+  }).join("");
+  box.innerHTML=h;
+}
+function wfsPoll(){
+  clearTimeout(wfs.t);
+  if(!wfsOn()||$("#t-wifi").classList.contains("hide")||$("#v-app").classList.contains("hide"))return;
+  api("/api/wifi-power",{timeout:6000}).then(wfsDraw).catch(function(){}).then(function(){clearTimeout(wfs.t);wfs.t=setTimeout(wfsPoll,10000)});
+}
+$("#wifi-card").insertAdjacentHTML("afterend",
+  '<div class="card hide" id="wfs-card"><h2>WiFi power saving</h2>'
+  +'<div class="sw"><span><b>Save power automatically</b><i>The receiver sleeps between the router\'s beacons and the node sends only as loud as needed. Connection first: every step is tested, and at the first sign of trouble it goes back to full power.</i></span>'
+  +'<span class="tgl"><input type="checkbox" data-k="wifi.autosave"><u></u></span></div>'
+  +'<div class="hide" id="wfs-own" style="font-size:12px;color:var(--mut)">While this is on, it replaces Power save above, and TX power above is the upper limit.</div>'
+  +'<div id="wfs-now" style="margin-top:10px"></div>'
+  +'<details style="margin-top:10px;font-size:12px;color:var(--mut)"><summary>How this is measured</summary><div style="margin-top:4px">How long the receiver is on and how many frames the router confirms are measured on the node, over the last five minutes. The current is calculated from that with the values of the chip\'s data sheet (receiver on 88 mA, sending 340 mA at 21 dBm); it is the WiFi part alone, without processor and LoRa. Opening this page is traffic too and keeps the receiver on longer.</div></details></div>');
+cfgVal=(function(orig){return function(k){return k==="wifi.autosave"?(st.cfg.wifi.autosave?"on":"off"):orig(k)}})(cfgVal);
+syncPacketFilters=(function(orig){return function(){orig();wfsSync()}})(syncPacketFilters);   // runs after every load
+document.addEventListener("change",function(ev){if(ev.target.dataset.k==="wifi.autosave")wfsSync()});
+$("#tabs").addEventListener("click",function(){setTimeout(wfsPoll,0)});
+cliTable=(function(orig){return function(){
+  if(wfsOn()&&!CLI_KEYS.some(function(k){return k[0]==="wifi.autosave"})){CLI_KEYS.push(["wifi.autosave","Save WiFi power automatically",0,"on|off"]);cli.built=0}
+  return orig();
+}})(cliTable);
+/* ---------- end WiFi power saving ---------- */
+
 /* ---------- Statistics tab (LOCAL ADDITION, not in upstream; see src/helpers/NodeStatistics.h) ----------
    Only the loader is here. The tab lives in webui/statistics.js, which the node
    serves separately and only in WITH_STATISTICS builds. */

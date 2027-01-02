@@ -6,6 +6,9 @@
 #include <helpers/NetworkLink.h>
 #include <helpers/RxReject.h>
 #include <helpers/ClockRef.h>   // LOCAL ADDITION
+#ifdef WITH_WIFI_SAVER
+#include <helpers/esp32/WifiSaverService.h>   // LOCAL ADDITION
+#endif
 #include <helpers/NetworkHostname.h>
 #if defined(ESP_PLATFORM)
 #include <WiFi.h>
@@ -1458,6 +1461,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
 #ifdef WITH_STATISTICS
   StatisticsService::begin(_fs, self_id.pub_key);
 #endif
+#ifdef WITH_WIFI_SAVER
+  WifiSaverService::begin(_fs);   // before the network starts
+#endif
 #ifdef WITH_HOME_ASSISTANT
   HomeService::begin(_fs, self_id.pub_key);
 #endif
@@ -2128,6 +2134,20 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   if (strcmp(command, "get rx.stats") == 0) {    // see helpers/RxCheck.h
     strcpy(reply, "> ");
     radio_driver.formatRxStats(reply + 2, 150);
+    return;
+  }
+#endif
+#ifdef WITH_WIFI_SAVER
+  if (strncmp(command, "set wifi.autosave ", 18) == 0) {   // automatic power saving of the WiFi, see helpers/WifiSaver.h
+    const char* v = command + 18;
+    const bool on = strcmp(v, "on") == 0;
+    if (!on && strcmp(v, "off") != 0) strcpy(reply, "Error: use on or off");
+    else strcpy(reply, !WifiSaverService::setEnabled(on) ? "Error: could not be saved" : on ? "OK - WiFi saves power by itself, first step in about a minute" : "OK - off, wifi.powersave and wifi.txpower count again");
+    return;
+  }
+  if (strcmp(command, "get wifi.autosave") == 0) {
+    strcpy(reply, "> ");
+    WifiSaverService::format(reply + 2, 150);
     return;
   }
 #endif

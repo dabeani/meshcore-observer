@@ -31,6 +31,7 @@ static const char* const WC_ALLOWED_SET_KEYS[] = {
   "webconfig.autostart",
   "extra.sf",   // MultiSF.h
   "extra.cr",   // MultiSF.h
+  "wifi.autosave",   // WifiSaver.h
 };
 static const char* const WC_ALLOWED_SLOT_KEYS[] = {
   "preset", "server", "port", "username", "password", "token", "topic", "audience",

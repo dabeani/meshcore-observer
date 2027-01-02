@@ -15,6 +15,9 @@
 #include <esp_wifi.h>
 #include <esp_netif.h>
 #include <lwip/dns.h>
+#ifdef WITH_WIFI_SAVER   // LOCAL ADDITION: automatic power saving, see helpers/WifiSaver.h
+#include "esp32/WifiSaverService.h"
+#endif
 
 #if defined(NETWORK_PREFER_ETHERNET)
 #include "ethernet/ch390/CH390Config.h"
@@ -251,8 +254,11 @@ class WiFiNetworkLink final : public NetworkLinkBase {
   // what the chip actually quantized the request to.
   int8_t applyTxPowerLocked() {
     if (WiFi.getMode() == WIFI_MODE_NULL) return WifiTxPowerPolicy::kNotRunning;
-    const int8_t requested =
+    int8_t requested =
         WifiTxPowerPolicy::qdbmFor(_tx_power_stored, kBuildTxPowerQdbm);
+#ifdef WITH_WIFI_SAVER
+    requested = WifiSaverService::capPower(requested);   // LOCAL ADDITION
+#endif
     const esp_err_t set_result = esp_wifi_set_max_tx_power(requested);
     const int8_t applied = readTxPower();
     NETWORK_DEBUG_PRINTLN("WiFi TX power: requested %d, applied %d qdBm (err=%d)",
@@ -275,7 +281,11 @@ class WiFiNetworkLink final : public NetworkLinkBase {
     static_assert((int)WifiPowerSavePolicy::kModeNone == (int)WIFI_PS_NONE, "wifi_ps_type_t drift");
     static_assert((int)WifiPowerSavePolicy::kModeMinModem == (int)WIFI_PS_MIN_MODEM, "wifi_ps_type_t drift");
     static_assert((int)WifiPowerSavePolicy::kModeMaxModem == (int)WIFI_PS_MAX_MODEM, "wifi_ps_type_t drift");
+#ifdef WITH_WIFI_SAVER
+    esp_wifi_set_ps((wifi_ps_type_t)WifiSaverService::psMode(WifiPowerSavePolicy::modeFor(wifi_power_save)));   // LOCAL ADDITION
+#else
     esp_wifi_set_ps((wifi_ps_type_t)WifiPowerSavePolicy::modeFor(wifi_power_save));
+#endif
     // Read back rather than logging what we asked for: this is the only place
     // the mode is observable on a running node, and the setting used to change
     // meaning between the CLI and this path.
@@ -347,6 +357,9 @@ class WiFiNetworkLink final : public NetworkLinkBase {
     WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
     // Before WiFi.begin() so association and the handshake honor the cap too.
     applyTxPower();
+#ifdef WITH_WIFI_SAVER
+    WifiSaverService::onStarted();   // LOCAL ADDITION
+#endif
 
     if (!_event_registered) {
       WiFi.onEvent([this](WiFiEvent_t event, WiFiEventInfo_t info) {
@@ -366,6 +379,10 @@ class WiFiNetworkLink final : public NetworkLinkBase {
             _reconnect_backoff_attempt = 0;
             break;
           case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+#ifdef WITH_WIFI_SAVER
+            WifiSaverService::onDisconnected(info.wifi_sta_disconnected.reason);   // LOCAL ADDITION
+            applyTxPower();
+#endif
             noteDisconnected(millis(), info.wifi_sta_disconnected.reason);
             NETWORK_DEBUG_PRINTLN("WiFi disconnected: reason %d",
                                   info.wifi_sta_disconnected.reason);
@@ -389,6 +406,9 @@ class WiFiNetworkLink final : public NetworkLinkBase {
 
   NetworkTransition maintain(uint32_t now_ms, uint8_t wifi_power_save) override {
     const bool connected = isConnected();
+#ifdef WITH_WIFI_SAVER
+    if (WifiSaverService::tick(now_ms, connected)) applyPowerPrefs(wifi_power_save);   // LOCAL ADDITION
+#endif
     if (connected && connectedAtMillis() == 0) noteConnected(now_ms);
 
     if (!_status_initialized) {

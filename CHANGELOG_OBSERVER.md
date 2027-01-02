@@ -12,6 +12,11 @@ The version is set in [src/helpers/ObserverVersion.h](src/helpers/ObserverVersio
 
 **Legend:** **New** = new capability · **Fix** = bug fix · **Improvement** = enhancement to existing behavior · **Internal** = under the hood · **Docs** = documentation · **Build** = build system.
 
+## v1.19.3.27 — 2027-01-02
+
+- **New** — WiFi tab: "Save power automatically". The WiFi receiver, which is on all the time as standard (88 mA according to the data sheet), sleeps between the beacons of the router, and the node sends only as loud as the router needs. It adjusts by itself, one step a minute: every step is tested with pings to the router and the router's confirmations, and taken back if it fails (next try after 1, 2, 4 … 48 hours). If the connection is lost, beacons are missed or frames stay unconfirmed, it goes back to full power with the receiver always on at once. `wifi.txpower` is the upper limit. Off as standard; `set wifi.autosave on`, no reboot. Dev Kit and Heltec V3.
+- **New** — WiFi tab: a small statistic of it: what the WiFi draws now, what is or could be saved, how long the receiver is really on (measured), transmit power, signal at both ends, frames the router did not confirm, and the last adjustments with their reason.
+
 ## v1.19.3.26 — 2027-01-02
 
 - **Improvement** — Statistics tab: light or dark is now decided by the page around it. The tab was always dark; now it is light when the web page is light and dark when it is dark, and changes along while it is open. That goes for everything in it: cards, charts, map, network, replay and spectrum. Only the waterfall picture of the Spectrum view keeps its dark colours, since there brighter means stronger. In Home Assistant the same page follows Home Assistant's theme (integration 1.4.9).

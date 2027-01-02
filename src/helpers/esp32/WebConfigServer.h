@@ -252,6 +252,9 @@ private:
   void handleReadResult(AsyncWebServerRequest* req);
   void drainRead(uint32_t now);
   void handleStats(AsyncWebServerRequest* req);
+#ifdef WITH_WIFI_SAVER   // LOCAL ADDITION, body in WifiSaverService.cpp
+  void handleWifiPower(AsyncWebServerRequest* req);
+#endif
 #ifdef WITH_STATISTICS   // bodies in StatisticsService.cpp
   void handleStatistics(AsyncWebServerRequest* req);
   void handleStatisticsUi(AsyncWebServerRequest* req);

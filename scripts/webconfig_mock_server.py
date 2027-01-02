@@ -121,6 +121,7 @@ def default_config(setup_mode):
             "powersave": "min",
             # stored dBm, 0 = board default; *_applied is the radio's readback
             "txpower": 0, "txpower_applied": 11,
+            "autosave": False,   # WITH_WIFI_SAVER builds, src/helpers/WifiSaver.h
         },
         "mqtt": {
             "origin": "" if setup_mode else "MockNode", "iata": "" if setup_mode else "DEN",
@@ -233,7 +234,7 @@ BOOL_KEYS = {"cad": ("radio", "cad"), "radio.rxgain": ("radio", "rxgain"),
              "repeat": ("radio", "repeat"), "mqtt.status": ("mqtt", "status"),
              "mqtt.packets": ("mqtt", "packets"), "mqtt.raw": ("mqtt", "raw"),
              "mqtt.rx": ("mqtt", "rx"), "mqtt.advert.verify": ("mqtt", "advert_verify"),
-             "snmp": ("mqtt", "snmp"),
+             "snmp": ("mqtt", "snmp"), "wifi.autosave": ("wifi", "autosave"),
              "webconfig.autostart": ("webconfig", "autostart")}
 INT_KEYS = {"tx": ("radio", "tx"), "flood.max": ("radio", "flood_max"),
             "flood.max.advert": ("radio", "flood_max_advert"),
@@ -858,6 +859,17 @@ def run_cli(cfg, line):
 READS = {}   # reqid -> reply of /api/read
 
 
+def wifi_power(on):
+    """Invented values in the form of WifiSaverService::json."""
+    now = int(time.time())
+    return {"on": on, "up": True, "sleep": on, "settled": on, "testing": False, "rssi": -58, "at_ap": -65 if on else -58,
+            "qdbm": 52 if on else 80, "max_qdbm": 80, "width": 20, "radio_ppm": 92000 if on else 1000000, "wakes": 2790 if on else 0,
+            "window_s": 300, "frames": 412, "failed": 1, "ping": on, "ma": 482 if on else 5090, "ma_full": 5090, "ma_could": 610,
+            "saved_uah": 1012000 if on else 0, "since_s": 80400, "all_ppm": 95000 if on else 1000000, "drops": 0, "beacons": 0,
+            "hold_sleep_s": 0, "hold_power_s": 0, "now": now,
+            "log": [[now - 79000, 3, 52, 1, -58], [now - 79800, 2, 80, 1, -58], [now - 80340, 1, 80, 0, -58], [now - 80400, 11, 80, 0, -58]] if on else []}
+
+
 def valid_reqid(reqid):
     return isinstance(reqid, str) and bool(re.fullmatch(r"[0-9A-Fa-f]{16}", reqid))
 
@@ -922,6 +934,10 @@ class Handler(BaseHTTPRequestHandler):
             if reqid not in READS:
                 return self._json(404, {"error": "unknown request"})
             return self._json(200, {"state": "done", "reply": READS[reqid]})
+        if path == "/api/wifi-power":   # WITH_WIFI_SAVER builds, WifiSaverService::json
+            if self._need_auth():
+                return
+            return self._json(200, wifi_power(ST.cfg["wifi"]["autosave"]))
         if path == "/api/stats":
             if self._need_auth():
                 return

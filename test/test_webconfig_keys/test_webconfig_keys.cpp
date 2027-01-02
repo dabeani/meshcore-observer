@@ -32,6 +32,7 @@ TEST(WebConfigKeys, AllowsPerSlotKeys) {
   EXPECT_TRUE(wcIsAllowedSetKey("mqtt2.sf"));
   EXPECT_TRUE(wcIsAllowedSetKey("extra.sf"));
   EXPECT_TRUE(wcIsAllowedSetKey("extra.cr"));
+  EXPECT_TRUE(wcIsAllowedSetKey("wifi.autosave"));
 }
 
 TEST(WebConfigKeys, RejectsDangerousOrUnknownKeys) {

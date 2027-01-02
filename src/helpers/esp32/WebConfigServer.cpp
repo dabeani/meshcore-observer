@@ -5,6 +5,9 @@
 #include <WiFi.h>
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
+#ifdef WITH_WIFI_SAVER
+#include "WifiSaverService.h"   // LOCAL ADDITION
+#endif
 #include <DNSServer.h>
 #include <ArduinoJson.h>
 #include <esp_random.h>
@@ -833,6 +836,9 @@ void WebConfigServer::registerRoutes() {
   _server->on("/api/cli", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleCliPost); },
               NULL, collectBody);
   _server->on("/api/stats", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStats); });
+#ifdef WITH_WIFI_SAVER   // LOCAL ADDITION
+  _server->on("/api/wifi-power", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleWifiPower); });
+#endif
 #ifdef WITH_STATISTICS
   _server->on("/api/statistics", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatistics); });
   _server->on("/api/statistics", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatisticsRestore); },
@@ -1106,6 +1112,9 @@ void WebConfigServer::handleConfigGet(AsyncWebServerRequest* req) {
     // Stored dBm (0 = board default) plus what the radio reports, so the form
     // can show the quantized value instead of echoing the request.
     wifi["txpower"] = _obs->wifi_tx_power;
+#ifdef WITH_WIFI_SAVER
+    wifi["autosave"] = WifiSaverService::enabled();   // LOCAL ADDITION
+#endif
     {
       const int8_t applied = activeNetworkLink().appliedWifiTxPower();
       if (applied >= 0) {
@@ -1879,6 +1888,9 @@ void WebConfigServer::handleFirmwareChunk(AsyncWebServerRequest* req, uint8_t* d
                   up->force ? " (forced)" : "");
   }
   if (up == NULL || up->rejected || !up->started) return;
+#ifdef WITH_WIFI_SAVER
+  WifiSaverService::busy();   // LOCAL ADDITION: awake while an upload runs
+#endif
   if (s_fw_owner != req) {
     // Lost ownership (aborted elsewhere): never touch the shared Update object.
     up->started = false;

@@ -391,6 +391,20 @@ Meshes on different spreading factors often use different coding rates, for exam
 
 ---
 
+#### View or change the automatic power saving of the WiFi connection (Dev Kit and Heltec V3 repeater observers)
+**Usage:**
+- `get wifi.autosave`
+- `set wifi.autosave <state>`
+
+**Parameters:**
+- `state`: `on`|`off`
+
+**Default:** `off`
+
+**Note:** Applies without a reboot and is saved. While it is on, the WiFi receiver sleeps between the router's beacons (like `wifi.powersave min`) and the transmit power goes down as far as the signal allows; `wifi.powersave` is not used and `wifi.txpower` is the upper limit. Each step is tested with pings to the router; a step that fails is taken back and tried again after 1 to 48 hours. A lost connection, missed beacons or unconfirmed frames lead to full power at once. `get` also tells how long the receiver was on in the last five minutes (measured) and the current of the WiFi part (calculated from that with the chip's data sheet). `wifi.powersave max` is never used: it saves 1 to 2 mA more but loses broadcasts, and the node may no longer be found in the network.
+
+---
+
 #### View or change the LoRa FEM receive-path gain state on supported boards
 **Usage:**
 - `get radio.fem.rxgain`
